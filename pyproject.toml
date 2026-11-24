@@ -1,0 +1,14 @@
+# Makes the routeiq folder an installable Python package.
+# `pip install -e .` installs it in "editable" mode: the venv points at this
+# folder, so `import routeiq` works from any script and edits apply instantly.
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "routeiq"
+version = "0.1.0"
+requires-python = ">=3.11"
+
+[tool.setuptools]
+packages = ["routeiq"]

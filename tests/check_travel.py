@@ -1,16 +1,20 @@
 """Standalone check for the OSRM travel matrix, using the sample orders.
 
-Run from the project root:  .venv/bin/python -m tests.check_travel
+Run:  .venv/bin/python tests/check_travel.py
 
 It makes one real call to the OSRM demo server and checks the numbers look sane.
 """
+
+from pathlib import Path
 
 import pandas as pd
 
 from routeiq.travel import get_travel_matrix
 
-orders = pd.read_csv("data/orders.csv")
-vehicles = pd.read_csv("data/vehicles.csv")
+# Find data/ relative to this file, so the script works from any folder.
+DATA = Path(__file__).resolve().parent.parent / "data"
+orders = pd.read_csv(DATA / "orders.csv")
+vehicles = pd.read_csv(DATA / "vehicles.csv")
 
 # Point 0 is the kitchen (van 1's start), then one point per order.
 depot = (vehicles.loc[0, "start_lat"], vehicles.loc[0, "start_lng"])

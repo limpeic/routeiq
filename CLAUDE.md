@@ -9,6 +9,21 @@ Delivery route optimization app for Jakarta businesses (bakeries, florists, cate
 3. **Git checkpoints.** Commit before starting anything big or risky. Small low-risk edits (labels, text tweaks) can share one commit. Substantive changes (new logic, data or pipeline changes) each get their own commit.
 4. **Explain as you go.** The owner (Lim) is learning Python and JavaScript. Briefly explain what each new piece does and why.
 5. **No em-dashes** in any text written for the user (UI copy, docs, comments meant for reading).
+6. **Secrets live in `.env`.** API keys and other secrets always go in a `.env` file, never in code. `.env` must stay listed in `.gitignore` so it is never committed.
+
+## Setup and running
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install -e .          # makes `import routeiq` work from any script
+```
+
+- Plan routes: `.venv/bin/python solve.py` (options: `--orders`, `--vehicles`, `--time-limit`)
+- Check the travel matrix (calls OSRM): `.venv/bin/python tests/check_travel.py`
+- Check the solver: `.venv/bin/python tests/check_solver.py`
+
+Run both checks after any change to the travel or solver code.
 
 ## Tech stack
 
@@ -24,6 +39,7 @@ Delivery route optimization app for Jakarta businesses (bakeries, florists, cate
 - **Full matrix for v1.** OSRM is free, so fetch every pair. Cost-saving tricks come later.
 - **Time-of-day traffic factors.** OSRM has no traffic, so multiply its travel times by a user-editable factor table keyed by area, day type (weekday/weekend) and time slot. Example: South Jakarta, weekday, 07:00 to 09:00, x1.8.
 - **Vehicle costs:** each vehicle has one cost per km and one driver cost per hour (EVs just get a lower cost per km), plus an optional fixed cost for using the vehicle and an optional max km per day (EV range).
+- **Driver cost covers the whole shift.** The driver is paid from leaving the start point to arriving at the end point, including waiting and unloading, not just driving. In OR-Tools this is a span cost on the time dimension (`SetSpanCostCoefficientForVehicle`). The solver can delay a van's departure to cut waiting time.
 - **Separate start and end points** per vehicle.
 - **Infeasible orders:** use OR-Tools disjunctions (drop penalties) so the solver can skip orders it can't fit, and flag them.
 - **Courier outsourcing:** set an order's drop penalty to its third-party courier fee (e.g. Gojek). If the solver skips it, label it "send via courier".
@@ -36,7 +52,7 @@ Delivery route optimization app for Jakarta businesses (bakeries, florists, cate
 
 Always report cost, time and distance regardless of objective.
 
-- **Lowest cost:** arc cost = cost_per_km x distance + driver_cost_per_hour x time, plus vehicle fixed cost
+- **Lowest cost:** arc cost = cost_per_km x distance, plus span cost = driver_cost_per_hour x shift length (start to end, waiting included), plus vehicle fixed cost
 - **Shortest distance:** arc cost = distance
 - **Fastest:** minimize the finish time of the last vehicle (global span cost on the time dimension)
 - **Balanced:** weighted mix of cost and finish time, set by a slider
