@@ -35,6 +35,32 @@ def seconds_to_hhmm(seconds):
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
+def order_window(order):
+    """Return (start_seconds, end_seconds, label) for an order's time window.
+
+    A blank side means "no limit on that side": start becomes 0 (midnight) and
+    end becomes DAY_SECONDS. The vans' shifts still keep every stop inside
+    working hours, so a fully blank window means "any time during the shift".
+    """
+    raw_start, raw_end = order.get("tw_start"), order.get("tw_end")
+    has_start, has_end = not pd.isna(raw_start), not pd.isna(raw_end)
+    start = hhmm_to_seconds(raw_start) if has_start else 0
+    end = hhmm_to_seconds(raw_end) if has_end else DAY_SECONDS
+
+    if has_start and has_end:
+        label = f"{raw_start}-{raw_end}"
+    elif has_start:
+        label = f"from {raw_start}"
+    elif has_end:
+        label = f"until {raw_end}"
+    else:
+        label = "any time"
+
+    if start > end:
+        raise ValueError(f"Order {order['order_id']}: window {label} ends before it starts")
+    return start, end, label
+
+
 def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends):
     """Guess why the solver skipped an order. Returns (reason, detail).
 
@@ -46,8 +72,7 @@ def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends
     If some van could do it alone, the order was squeezed out by the others.
     """
     qty = int(order["quantity"])
-    tw_start = hhmm_to_seconds(order["tw_start"])
-    tw_end = hhmm_to_seconds(order["tw_end"])
+    tw_start, tw_end, window_label = order_window(order)
 
     fails = []  # the first failed check for each van
     for v_id, v in enumerate(vehicles):
@@ -71,8 +96,8 @@ def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends
     # Ignore vans that are too small and look at what stopped the rest.
     others = [f for f in fails if f != "capacity"]
     if all(f == "time window" for f in others):
-        return "time window", (f"no van can arrive before {order['tw_end']} "
-                               f"(window {order['tw_start']}-{order['tw_end']})")
+        return "time window", (f"no van can arrive before {seconds_to_hhmm(tw_end)} "
+                               f"(window {window_label})")
     if all(f in ("time window", "shift") for f in others):
         return "shift", "a van could reach it in time, but not get back before its shift ends"
 
@@ -157,10 +182,12 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     )
     time_dim = routing.GetDimensionOrDie("Time")
 
-    # Each order must be served inside its window.
-    for k, o in enumerate(orders):
+    # Each order must be served inside its window. Blank sides are open
+    # (0 or end of day); the shift limits below keep them in working hours.
+    windows = [order_window(o) for o in orders]
+    for k, (tw_start, tw_end, _label) in enumerate(windows):
         index = manager.NodeToIndex(first_order_node + k)
-        time_dim.CumulVar(index).SetRange(hhmm_to_seconds(o["tw_start"]), hhmm_to_seconds(o["tw_end"]))
+        time_dim.CumulVar(index).SetRange(tw_start, tw_end)
 
     # Let the solver skip an order if it has to, at a (high) price.
     # A disjunction is a group of nodes of which at most one is visited; with a
@@ -231,7 +258,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                     "order_id": o["order_id"],
                     "customer": o["customer"],
                     "arrival": seconds_to_hhmm(solution.Value(time_dim.CumulVar(next_index))),
-                    "window": f"{o['tw_start']}-{o['tw_end']}",
+                    "window": windows[j - first_order_node][2],
                     "quantity": int(o["quantity"]),
                     "unload_min": service[j] // 60,
                     "google_maps": google_maps_link(lat, lng),
@@ -272,7 +299,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                 "order_id": o["order_id"],
                 "customer": o["customer"],
                 "quantity": int(o["quantity"]),
-                "window": f"{o['tw_start']}-{o['tw_end']}",
+                "window": windows[k][2],
                 "reason": reason,
                 "detail": detail,
             })
