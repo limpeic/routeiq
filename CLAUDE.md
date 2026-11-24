@@ -25,8 +25,11 @@ python3 -m venv .venv
 - Check skipped-order handling: `.venv/bin/python tests/check_skipped.py`
 - Check unloading time defaults: `.venv/bin/python tests/check_unload.py`
 - Check optional time windows: `.venv/bin/python tests/check_windows.py`
+- Check the safety buffer: `.venv/bin/python tests/check_buffer.py`
 
 Planning defaults live in `routeiq/settings.py`. In `orders.csv`, `service_min` (unloading minutes) is optional: a blank cell uses `DEFAULT_UNLOAD_MIN` (10), or the `--default-unload-min` CLI flag. `tw_start` / `tw_end` are optional too: a blank side has no limit, so a fully blank window means any time within the van's working hours.
+
+Safety buffer: the solver plans each arrival at least `DEFAULT_SAFETY_BUFFER_MIN` (15) minutes before the order's `tw_end` (override with `--safety-buffer-min`). Orders with no `tw_end` get no buffer. If a window is shorter than the buffer, the planned deadline becomes the window start.
 
 Run all checks after any change to the travel or solver code.
 
@@ -76,7 +79,7 @@ Always report cost, time and distance regardless of objective.
 - [x] 1. Disjunctions: skip orders that cannot fit (high drop penalty), print skipped orders with the likely reason (capacity, time window, shift)
 - [x] 2. Unloading time: default setting (10 min), overridable per order in orders.csv
 - [x] 3. Optional time windows: blank window means any time within the vehicle's working hours
-- [ ] 4. Safety buffer setting (default 15 min): planned arrival at least that long before each window ends
+- [x] 4. Safety buffer setting (default 15 min): planned arrival at least that long before each window ends
 - [ ] 5. Driver max working hours per vehicle
 - [ ] 6. Separate start and end points: change sample data so vans start and end in different places, check routes
 - [ ] 7. Traffic factors: explain options and recommend one first, wait for Lim's answer before coding

@@ -10,7 +10,7 @@ import sys
 
 import pandas as pd
 
-from routeiq.settings import DEFAULT_UNLOAD_MIN
+from routeiq.settings import DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN
 from routeiq.solver import solve
 from routeiq.travel import TravelMatrixError
 
@@ -26,6 +26,8 @@ def main():
     parser.add_argument("--time-limit", type=int, default=5, help="solver seconds")
     parser.add_argument("--default-unload-min", type=int, default=DEFAULT_UNLOAD_MIN,
                         help="minutes per stop when an order's service_min is blank")
+    parser.add_argument("--safety-buffer-min", type=int, default=DEFAULT_SAFETY_BUFFER_MIN,
+                        help="plan each arrival at least this many minutes before its window ends")
     args = parser.parse_args()
 
     orders = pd.read_csv(args.orders)
@@ -33,13 +35,15 @@ def main():
 
     try:
         result = solve(orders, vehicles, time_limit_seconds=args.time_limit,
-                       default_unload_min=args.default_unload_min)
+                       default_unload_min=args.default_unload_min,
+                       safety_buffer_min=args.safety_buffer_min)
     except TravelMatrixError as exc:
         sys.exit(f"Travel times unavailable: {exc}")
 
     if not result["ok"]:
         sys.exit(result["message"])
 
+    print(f"Safety buffer: arrive at least {args.safety_buffer_min} min before each window ends")
     for r in result["routes"]:
         print("=" * 72)
         if not r["used"]:
@@ -49,7 +53,8 @@ def main():
               f"load {r['load']}/{r['capacity']}")
         print("-" * 72)
         for n, s in enumerate(r["stops"], start=1):
-            print(f"{n:>2}. {s['arrival']}  {s['customer']:<24} window {s['window']}  "
+            latest = f" (plan by {s['latest']})" if s["latest"] else ""
+            print(f"{n:>2}. {s['arrival']}  {s['customer']:<24} window {s['window']}{latest}  "
                   f"{s['quantity']:>2} boxes, {s['unload_min']} min stop")
             print(f"    {s['google_maps']}")
         print("-" * 72)

@@ -8,7 +8,7 @@ import pandas as pd
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from routeiq.links import google_maps_link, waze_link
-from routeiq.settings import DEFAULT_UNLOAD_MIN
+from routeiq.settings import DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN
 from routeiq.travel import get_travel_matrix
 
 # OR-Tools only works with whole numbers. To keep rupiah precision on small
@@ -61,7 +61,25 @@ def order_window(order):
     return start, end, label
 
 
-def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends):
+def planning_window(order, buffer_s):
+    """Like order_window(), but the end is pulled earlier by the safety buffer.
+
+    The customer's window stays as it is for display; this is the window the
+    solver actually plans against. Example with a 15 min buffer:
+    08:00-11:00 -> plan to arrive between 08:00 and 10:45.
+
+    - No tw_end (blank): no deadline, so nothing to protect. End stays open.
+    - Window shorter than the buffer (e.g. 09:00-09:10): the deadline would
+      land before the window opens, so we plan to arrive right at the opening
+      time instead of dropping the order. The buffer shrinks to what fits.
+    """
+    start, end, label = order_window(order)
+    if end < DAY_SECONDS:
+        end = max(start, end - buffer_s)
+    return start, end, label
+
+
+def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends, buffer_s):
     """Guess why the solver skipped an order. Returns (reason, detail).
 
     OR-Tools only says WHICH orders were dropped, not why. So we try the order
@@ -72,7 +90,9 @@ def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends
     If some van could do it alone, the order was squeezed out by the others.
     """
     qty = int(order["quantity"])
-    tw_start, tw_end, window_label = order_window(order)
+    # Use the buffered deadline, the same one the solver had to meet.
+    tw_start, tw_end, window_label = planning_window(order, buffer_s)
+    buffered = tw_end < order_window(order)[1]
 
     fails = []  # the first failed check for each van
     for v_id, v in enumerate(vehicles):
@@ -96,7 +116,8 @@ def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends
     # Ignore vans that are too small and look at what stopped the rest.
     others = [f for f in fails if f != "capacity"]
     if all(f == "time window" for f in others):
-        return "time window", (f"no van can arrive before {seconds_to_hhmm(tw_end)} "
+        note = " with the safety buffer" if buffered else ""
+        return "time window", (f"no van can arrive by {seconds_to_hhmm(tw_end)}{note} "
                                f"(window {window_label})")
     if all(f in ("time window", "shift") for f in others):
         return "shift", "a van could reach it in time, but not get back before its shift ends"
@@ -118,7 +139,9 @@ def unload_minutes(order, default_min):
     return default_min if pd.isna(value) else int(value)
 
 
-def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNLOAD_MIN):
+def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNLOAD_MIN,
+          safety_buffer_min=DEFAULT_SAFETY_BUFFER_MIN):
+    buffer_s = safety_buffer_min * 60
     # pandas gives numpy numbers; OR-Tools wants plain Python ones, so convert.
     orders = orders.to_dict("records")
     vehicles = vehicles.to_dict("records")
@@ -182,9 +205,10 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     )
     time_dim = routing.GetDimensionOrDie("Time")
 
-    # Each order must be served inside its window. Blank sides are open
-    # (0 or end of day); the shift limits below keep them in working hours.
-    windows = [order_window(o) for o in orders]
+    # Each order must be served inside its window, with the end pulled earlier
+    # by the safety buffer. Blank sides are open (0 or end of day); the shift
+    # limits below keep them in working hours.
+    windows = [planning_window(o, buffer_s) for o in orders]
     for k, (tw_start, tw_end, _label) in enumerate(windows):
         index = manager.NodeToIndex(first_order_node + k)
         time_dim.CumulVar(index).SetRange(tw_start, tw_end)
@@ -259,6 +283,9 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                     "customer": o["customer"],
                     "arrival": seconds_to_hhmm(solution.Value(time_dim.CumulVar(next_index))),
                     "window": windows[j - first_order_node][2],
+                    # Planned deadline after the buffer (None if no window end).
+                    "latest": (seconds_to_hhmm(windows[j - first_order_node][1])
+                               if windows[j - first_order_node][1] < DAY_SECONDS else None),
                     "quantity": int(o["quantity"]),
                     "unload_min": service[j] // 60,
                     "google_maps": google_maps_link(lat, lng),
@@ -293,7 +320,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         index = manager.NodeToIndex(first_order_node + k)
         if solution.Value(routing.NextVar(index)) == index:
             reason, detail = explain_skipped(
-                o, first_order_node + k, vehicles, routes, time_m, service, starts, ends
+                o, first_order_node + k, vehicles, routes, time_m, service, starts, ends, buffer_s
             )
             skipped.append({
                 "order_id": o["order_id"],
