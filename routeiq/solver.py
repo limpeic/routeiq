@@ -4,9 +4,11 @@ Input: an orders table and a vehicles table (pandas DataFrames, same columns as
 the sample CSVs). Output: a plain dict with each van's stops, times and totals.
 """
 
+import pandas as pd
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from routeiq.links import google_maps_link, waze_link
+from routeiq.settings import DEFAULT_UNLOAD_MIN
 from routeiq.travel import get_travel_matrix
 
 # OR-Tools only works with whole numbers. To keep rupiah precision on small
@@ -81,7 +83,17 @@ def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends
     return "time window", "fits on its own, but the vans' schedules are full with other orders"
 
 
-def solve(orders, vehicles, time_limit_seconds=5):
+def unload_minutes(order, default_min):
+    """An order's own service_min if filled in, otherwise the default.
+
+    A blank CSV cell arrives from pandas as NaN ("not a number"), and a missing
+    column means the key is absent, so pd.isna(None) covers both cases.
+    """
+    value = order.get("service_min")
+    return default_min if pd.isna(value) else int(value)
+
+
+def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNLOAD_MIN):
     # pandas gives numpy numbers; OR-Tools wants plain Python ones, so convert.
     orders = orders.to_dict("records")
     vehicles = vehicles.to_dict("records")
@@ -102,7 +114,7 @@ def solve(orders, vehicles, time_limit_seconds=5):
     for o in orders:
         locations.append((float(o["lat"]), float(o["lng"])))
         demands.append(int(o["quantity"]))
-        service.append(int(o["service_min"]) * 60)
+        service.append(unload_minutes(o, default_unload_min) * 60)
 
     starts = list(range(num_vehicles))
     ends = list(range(num_vehicles, 2 * num_vehicles))
@@ -221,6 +233,7 @@ def solve(orders, vehicles, time_limit_seconds=5):
                     "arrival": seconds_to_hhmm(solution.Value(time_dim.CumulVar(next_index))),
                     "window": f"{o['tw_start']}-{o['tw_end']}",
                     "quantity": int(o["quantity"]),
+                    "unload_min": service[j] // 60,
                     "google_maps": google_maps_link(lat, lng),
                     "waze": waze_link(lat, lng),
                 })

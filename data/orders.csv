@@ -1,12 +1,12 @@
 order_id,customer,lat,lng,quantity,tw_start,tw_end,service_min
-O01,Grand Indonesia,-6.1951,106.8209,8,08:00,11:00,10
-O02,Plaza Senayan,-6.2255,106.7990,5,09:00,12:00,10
-O03,Pacific Place SCBD,-6.2245,106.8098,6,08:30,10:30,10
-O04,Kota Kasablanka,-6.2241,106.8432,7,10:00,14:00,10
-O05,Pondok Indah Mall,-6.2656,106.7838,4,09:00,13:00,10
+O01,Grand Indonesia,-6.1951,106.8209,8,08:00,11:00,
+O02,Plaza Senayan,-6.2255,106.7990,5,09:00,12:00,
+O03,Pacific Place SCBD,-6.2245,106.8098,6,08:30,10:30,
+O04,Kota Kasablanka,-6.2241,106.8432,7,10:00,14:00,
+O05,Pondok Indah Mall,-6.2656,106.7838,4,09:00,13:00,
 O06,Kemang Village,-6.2609,106.8126,3,11:00,15:00,8
 O07,Taman Suropati Menteng,-6.1990,106.8325,5,08:00,10:00,8
 O08,Mall Kelapa Gading,-6.1574,106.9087,9,10:00,15:00,12
-O09,Gandaria City,-6.2443,106.7835,6,08:00,12:00,10
-O10,Central Park Mall,-6.1772,106.7907,7,09:00,13:00,10
+O09,Gandaria City,-6.2443,106.7835,6,08:00,12:00,
+O10,Central Park Mall,-6.1772,106.7907,7,09:00,13:00,
 O11,Cilandak Town Square,-6.2913,106.7999,4,12:00,16:00,8

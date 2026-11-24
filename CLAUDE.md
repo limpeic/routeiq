@@ -23,6 +23,9 @@ python3 -m venv .venv
 - Check the travel matrix (calls OSRM): `.venv/bin/python tests/check_travel.py`
 - Check the solver: `.venv/bin/python tests/check_solver.py`
 - Check skipped-order handling: `.venv/bin/python tests/check_skipped.py`
+- Check unloading time defaults: `.venv/bin/python tests/check_unload.py`
+
+Planning defaults live in `routeiq/settings.py`. In `orders.csv`, `service_min` (unloading minutes) is optional: a blank cell uses `DEFAULT_UNLOAD_MIN` (10), or the `--default-unload-min` CLI flag.
 
 Run all checks after any change to the travel or solver code.
 
@@ -66,6 +69,17 @@ Always report cost, time and distance regardless of objective.
 4. **API and dashboard:** FastAPI endpoints, file upload, React map with color-coded routes, arrival times, capacity use.
 5. **Driver view:** mobile web page per driver, one stop at a time, Google Maps / Waze buttons, Done button that records timestamps.
 6. **Courier outsourcing and comparisons:** drop-penalty couriers, compare objectives, compare against a manual plan.
+
+### Step 2 checklist (one at a time; test, commit, then wait for Lim's OK)
+
+- [x] 1. Disjunctions: skip orders that cannot fit (high drop penalty), print skipped orders with the likely reason (capacity, time window, shift)
+- [x] 2. Unloading time: default setting (10 min), overridable per order in orders.csv
+- [ ] 3. Optional time windows: blank window means any time within the vehicle's working hours
+- [ ] 4. Safety buffer setting (default 15 min): planned arrival at least that long before each window ends
+- [ ] 5. Driver max working hours per vehicle
+- [ ] 6. Separate start and end points: change sample data so vans start and end in different places, check routes
+- [ ] 7. Traffic factors: explain options and recommend one first, wait for Lim's answer before coding
+- [ ] 8. Customer name, phone, items and notes columns in orders.csv: ignored by the solver, shown in the output for each stop
 
 ## Deferred (do not build yet)
 

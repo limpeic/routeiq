@@ -10,6 +10,7 @@ import sys
 
 import pandas as pd
 
+from routeiq.settings import DEFAULT_UNLOAD_MIN
 from routeiq.solver import solve
 from routeiq.travel import TravelMatrixError
 
@@ -23,13 +24,16 @@ def main():
     parser.add_argument("--orders", default="data/orders.csv")
     parser.add_argument("--vehicles", default="data/vehicles.csv")
     parser.add_argument("--time-limit", type=int, default=5, help="solver seconds")
+    parser.add_argument("--default-unload-min", type=int, default=DEFAULT_UNLOAD_MIN,
+                        help="minutes per stop when an order's service_min is blank")
     args = parser.parse_args()
 
     orders = pd.read_csv(args.orders)
     vehicles = pd.read_csv(args.vehicles)
 
     try:
-        result = solve(orders, vehicles, time_limit_seconds=args.time_limit)
+        result = solve(orders, vehicles, time_limit_seconds=args.time_limit,
+                       default_unload_min=args.default_unload_min)
     except TravelMatrixError as exc:
         sys.exit(f"Travel times unavailable: {exc}")
 
@@ -46,7 +50,7 @@ def main():
         print("-" * 72)
         for n, s in enumerate(r["stops"], start=1):
             print(f"{n:>2}. {s['arrival']}  {s['customer']:<24} window {s['window']}  "
-                  f"{s['quantity']:>2} boxes")
+                  f"{s['quantity']:>2} boxes, {s['unload_min']} min stop")
             print(f"    {s['google_maps']}")
         print("-" * 72)
         print(f"    {r['km']:.1f} km, {r['drive_min']:.0f} min driving, "
