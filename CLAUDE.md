@@ -1,0 +1,60 @@
+# RouteIQ
+
+Delivery route optimization app for Jakarta businesses (bakeries, florists, caterers, distributors). Users upload daily orders, configure their vehicles, and get optimized routes per vehicle. Currently a portfolio project, designed so it could serve real users later.
+
+## Working rules (follow these every session)
+
+1. **Check what exists first.** At the start of each session, review the project files and git log before writing anything, so you don't rebuild features that already exist.
+2. **One feature at a time.** Build one feature, test it, confirm it works, then move to the next. Never leave several features half finished.
+3. **Git checkpoints.** Commit before starting anything big or risky. Small low-risk edits (labels, text tweaks) can share one commit. Substantive changes (new logic, data or pipeline changes) each get their own commit.
+4. **Explain as you go.** The owner (Lim) is learning Python and JavaScript. Briefly explain what each new piece does and why.
+5. **No em-dashes** in any text written for the user (UI copy, docs, comments meant for reading).
+
+## Tech stack
+
+- **Backend:** Python, FastAPI, pandas for Excel/CSV upload
+- **Solver:** Google OR-Tools (vehicle routing with capacities and time windows)
+- **Travel times:** OSRM (free, OpenStreetMap). Use the public demo server (`router.project-osrm.org`) during early development; self-host with Docker later.
+- **Frontend:** React with Leaflet or MapLibre for maps
+- **Database:** SQLite for now
+
+## Key design decisions
+
+- **Travel-time provider is isolated.** One function, something like `get_travel_matrix(locations) -> (time_matrix, distance_matrix)`. Today it calls OSRM with the full table. Later it can be swapped for Google Routes API or a "near pairs only" version without changing the rest of the app.
+- **Full matrix for v1.** OSRM is free, so fetch every pair. Cost-saving tricks come later.
+- **Time-of-day traffic factors.** OSRM has no traffic, so multiply its travel times by a user-editable factor table keyed by area, day type (weekday/weekend) and time slot. Example: South Jakarta, weekday, 07:00 to 09:00, x1.8.
+- **Vehicle costs:** each vehicle has one cost per km and one driver cost per hour (EVs just get a lower cost per km), plus an optional fixed cost for using the vehicle and an optional max km per day (EV range).
+- **Separate start and end points** per vehicle.
+- **Infeasible orders:** use OR-Tools disjunctions (drop penalties) so the solver can skip orders it can't fit, and flag them.
+- **Courier outsourcing:** set an order's drop penalty to its third-party courier fee (e.g. Gojek). If the solver skips it, label it "send via courier".
+- **Addresses:** v1 accepts coordinates or pasted Google Maps links (which contain coordinates). Text-address geocoding comes later.
+- **Driver navigation:** no API. Each stop gets free deep links:
+  - Google Maps: `https://www.google.com/maps/dir/?api=1&destination=LAT,LNG&travelmode=driving`
+  - Waze: `https://waze.com/ul?ll=LAT,LNG&navigate=yes`
+
+## Optimization objectives
+
+Always report cost, time and distance regardless of objective.
+
+- **Lowest cost:** arc cost = cost_per_km x distance + driver_cost_per_hour x time, plus vehicle fixed cost
+- **Shortest distance:** arc cost = distance
+- **Fastest:** minimize the finish time of the last vehicle (global span cost on the time dimension)
+- **Balanced:** weighted mix of cost and finish time, set by a slider
+
+## Build order
+
+1. **Solver script (CLI).** Sample CSVs (about 10 Jakarta orders, 2 vans) -> OSRM matrix -> OR-Tools with capacities and time windows -> print each van's stops, arrival times, totals, and Google Maps links.
+2. **Constraints:** driver max hours, separate start/end, infeasible order flagging, traffic factors.
+3. **Objectives:** the four modes, all metrics reported.
+4. **API and dashboard:** FastAPI endpoints, file upload, React map with color-coded routes, arrival times, capacity use.
+5. **Driver view:** mobile web page per driver, one stop at a time, Google Maps / Waze buttons, Done button that records timestamps.
+6. **Courier outsourcing and comparisons:** drop-penalty couriers, compare objectives, compare against a manual plan.
+
+## Deferred (do not build yet)
+
+- Ganjil genap (odd-even plate) rules
+- Google Maps API, geocoding, caching, near-pairs matrix
+- Live road closures (drivers' Google Maps / Waze handle these)
+- Transfer points / cross-docking
+- Live tracking and dynamic replanning
+- AI assistant
