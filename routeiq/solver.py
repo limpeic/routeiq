@@ -15,6 +15,11 @@ from routeiq.travel import get_travel_matrix
 COST_SCALE = 100
 DAY_SECONDS = 24 * 3600
 
+# Cost the solver "pays" for skipping an order, in rupiah. It is far above the
+# cost of any realistic route, so orders are only skipped when they truly cannot
+# fit. (In build step 6 this becomes the courier fee per order.)
+DROP_PENALTY_RP = 10_000_000
+
 
 def hhmm_to_seconds(text):
     """'08:30' -> 30600 (seconds since midnight)."""
@@ -26,6 +31,54 @@ def seconds_to_hhmm(seconds):
     """30600 -> '08:30'."""
     minutes = int(round(seconds / 60))
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
+def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends):
+    """Guess why the solver skipped an order. Returns (reason, detail).
+
+    OR-Tools only says WHICH orders were dropped, not why. So we try the order
+    on its own with each van, as if the van had nothing else to do:
+      1. Is it too big for the van?             -> "capacity"
+      2. Can the van get there before the window closes?  -> "time window"
+      3. Can the van serve it and get back before the shift ends? -> "shift"
+    If some van could do it alone, the order was squeezed out by the others.
+    """
+    qty = int(order["quantity"])
+    tw_start = hhmm_to_seconds(order["tw_start"])
+    tw_end = hhmm_to_seconds(order["tw_end"])
+
+    fails = []  # the first failed check for each van
+    for v_id, v in enumerate(vehicles):
+        shift_start = hhmm_to_seconds(v["shift_start"])
+        shift_end = hhmm_to_seconds(v["shift_end"])
+        earliest_arrival = shift_start + time_m[starts[v_id]][node]
+        serve_at = max(earliest_arrival, tw_start)
+        back_at = serve_at + service[node] + time_m[node][ends[v_id]]
+        if qty > int(v["capacity"]):
+            fails.append("capacity")
+        elif earliest_arrival > tw_end:
+            fails.append("time window")
+        elif back_at > shift_end:
+            fails.append("shift")
+        else:
+            fails.append(None)  # this van could do it alone
+
+    biggest = max(int(v["capacity"]) for v in vehicles)
+    if all(f == "capacity" for f in fails):
+        return "capacity", f"{qty} boxes, but the biggest van holds {biggest}"
+    # Ignore vans that are too small and look at what stopped the rest.
+    others = [f for f in fails if f != "capacity"]
+    if all(f == "time window" for f in others):
+        return "time window", (f"no van can arrive before {order['tw_end']} "
+                               f"(window {order['tw_start']}-{order['tw_end']})")
+    if all(f in ("time window", "shift") for f in others):
+        return "shift", "a van could reach it in time, but not get back before its shift ends"
+
+    # Some van could deliver it on its own, so other orders crowded it out.
+    room = max(r["capacity"] - r["load"] for r in routes)
+    if qty > room:
+        return "capacity", f"{qty} boxes, but the most space left in any van is {room}"
+    return "time window", "fits on its own, but the vans' schedules are full with other orders"
 
 
 def solve(orders, vehicles, time_limit_seconds=5):
@@ -96,6 +149,12 @@ def solve(orders, vehicles, time_limit_seconds=5):
     for k, o in enumerate(orders):
         index = manager.NodeToIndex(first_order_node + k)
         time_dim.CumulVar(index).SetRange(hhmm_to_seconds(o["tw_start"]), hhmm_to_seconds(o["tw_end"]))
+
+    # Let the solver skip an order if it has to, at a (high) price.
+    # A disjunction is a group of nodes of which at most one is visited; with a
+    # single node in the group it simply means "visit it, or pay the penalty".
+    for k in range(len(orders)):
+        routing.AddDisjunction([manager.NodeToIndex(first_order_node + k)], DROP_PENALTY_RP * COST_SCALE)
 
     # Each van must leave and return within its shift.
     for v_id, v in enumerate(vehicles):
@@ -188,9 +247,27 @@ def solve(orders, vehicles, time_limit_seconds=5):
             "cost": round(cost),
         })
 
+    # A skipped order's "next" points back at itself.
+    skipped = []
+    for k, o in enumerate(orders):
+        index = manager.NodeToIndex(first_order_node + k)
+        if solution.Value(routing.NextVar(index)) == index:
+            reason, detail = explain_skipped(
+                o, first_order_node + k, vehicles, routes, time_m, service, starts, ends
+            )
+            skipped.append({
+                "order_id": o["order_id"],
+                "customer": o["customer"],
+                "quantity": int(o["quantity"]),
+                "window": f"{o['tw_start']}-{o['tw_end']}",
+                "reason": reason,
+                "detail": detail,
+            })
+
     return {
         "ok": True,
         "routes": routes,
+        "skipped": skipped,
         "total_km": sum(r["km"] for r in routes),
         "total_drive_min": sum(r["drive_min"] for r in routes),
         "total_shift_min": sum(r["shift_min"] for r in routes),

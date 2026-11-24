@@ -22,8 +22,9 @@ python3 -m venv .venv
 - Plan routes: `.venv/bin/python solve.py` (options: `--orders`, `--vehicles`, `--time-limit`)
 - Check the travel matrix (calls OSRM): `.venv/bin/python tests/check_travel.py`
 - Check the solver: `.venv/bin/python tests/check_solver.py`
+- Check skipped-order handling: `.venv/bin/python tests/check_skipped.py`
 
-Run both checks after any change to the travel or solver code.
+Run all checks after any change to the travel or solver code.
 
 ## Tech stack
 

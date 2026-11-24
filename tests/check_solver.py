@@ -28,6 +28,9 @@ for r in result["routes"]:
         t = hhmm_to_seconds(s["arrival"])
         assert hhmm_to_seconds(start) <= t <= hhmm_to_seconds(end), f"{s['order_id']} outside window"
 
+# The sample data is all feasible, so nothing should be skipped.
+assert result["skipped"] == [], f"unexpected skips: {result['skipped']}"
+
 # Every order is delivered exactly once.
 assert sorted(seen) == sorted(orders["order_id"]), "orders missing or duplicated"
 print(f"Solver OK: {len(seen)} orders, total cost Rp {result['total_cost']:,}")

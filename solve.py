@@ -53,6 +53,13 @@ def main():
               f"{r['shift_min']:.0f} min shift, cost {rupiah(r['cost'])}")
 
     print("=" * 72)
+    if result["skipped"]:
+        print(f"SKIPPED ORDERS ({len(result['skipped'])}), NOT DELIVERED:")
+        for s in result["skipped"]:
+            print(f"  {s['order_id']}  {s['customer']:<24} {s['quantity']:>2} boxes, "
+                  f"window {s['window']}")
+            print(f"       reason: {s['reason'].upper()}: {s['detail']}")
+        print("=" * 72)
     print(f"TOTAL: {result['total_km']:.1f} km, {result['total_drive_min']:.0f} min driving, "
           f"{result['total_shift_min']:.0f} min of driver time, cost {rupiah(result['total_cost'])}")
 
