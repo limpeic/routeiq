@@ -1,0 +1,29 @@
+"""Standalone check for the solver, using the sample CSVs.
+
+Run from the project root:  .venv/bin/python -m tests.check_solver
+"""
+
+import pandas as pd
+
+from routeiq.solver import hhmm_to_seconds, solve
+
+orders = pd.read_csv("data/orders.csv")
+vehicles = pd.read_csv("data/vehicles.csv")
+result = solve(orders, vehicles, time_limit_seconds=3)
+assert result["ok"], result.get("message")
+
+windows = {o.order_id: (o.tw_start, o.tw_end) for o in orders.itertuples()}
+seen = []
+for r in result["routes"]:
+    # No van carries more than it can hold.
+    assert r["load"] <= r["capacity"], f"{r['name']} overloaded"
+    for s in r["stops"]:
+        seen.append(s["order_id"])
+        # Every arrival is inside the order's time window.
+        start, end = windows[s["order_id"]]
+        t = hhmm_to_seconds(s["arrival"])
+        assert hhmm_to_seconds(start) <= t <= hhmm_to_seconds(end), f"{s['order_id']} outside window"
+
+# Every order is delivered exactly once.
+assert sorted(seen) == sorted(orders["order_id"]), "orders missing or duplicated"
+print(f"Solver OK: {len(seen)} orders, total cost Rp {result['total_cost']:,}")
