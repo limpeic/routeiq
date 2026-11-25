@@ -2,9 +2,11 @@
 
 Run:  .venv/bin/python tests/check_priority.py
 
-Blank or "must" = the huge drop penalty; "flexible" = a smaller penalty, still
-far above any route cost. When the vans can't fit everything, flexible orders
-are dropped before any must order, and the output says so.
+Blank or "must" = a huge drop penalty; "flexible" = a smaller penalty, still
+far above any route cost. Both scale with each run's data (a multiple of an
+upper bound on the day's cost), so they hold for an expensive day too. When the
+vans can't fit everything, flexible orders are dropped before any must order,
+and the output says so.
 """
 
 import subprocess
@@ -15,7 +17,7 @@ from pathlib import Path
 import pandas as pd
 
 from routeiq.orders import load_orders, priority
-from routeiq.solver import DROP_PENALTY_RP, FLEXIBLE_DROP_PENALTY_RP, drop_penalties, solve
+from routeiq.solver import drop_penalties, flexible_penalty_rp, solve
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -49,16 +51,22 @@ for bad in ["low", "optional", "flex"]:
     except ValueError as exc:
         assert "priority" in str(exc)
 
-# Check 2: penalty sizes. Must keeps the current huge penalty; flexible is
-# smaller but above any route cost. With many flexible orders, the must
-# penalty grows so that dropping ALL flexible orders still beats one must.
-assert drop_penalties([{"order_id": "a"}, {"order_id": "b", "priority": "flexible"}]) == [
-    DROP_PENALTY_RP, FLEXIBLE_DROP_PENALTY_RP]
-assert FLEXIBLE_DROP_PENALTY_RP < DROP_PENALTY_RP
-assert FLEXIBLE_DROP_PENALTY_RP > 3 * solve(orders, vehicles, time_limit_seconds=2)["total_cost"]
+# Check 2: penalty sizes, from the day's cost bound.
+#   - the bound really is above what the day costs;
+#   - flexible is above the bound (dropping one can never save money);
+#   - must is above all flexible penalties combined plus the bound.
+assert drop_penalties([{"order_id": "a"}, {"order_id": "b", "priority": "flexible"}], 1000) == [4002, 2001]
 many = [{"order_id": str(k), "priority": "flexible"} for k in range(15)] + [{"order_id": "m"}]
-pen = drop_penalties(many)
-assert pen[-1] > sum(pen[:-1]), pen
+pen = drop_penalties(many, 1000)
+assert pen[-1] > sum(pen[:-1]) + 1000, pen
+sample = solve(orders.assign(priority=["flexible"] * 3 + [""] * (len(orders) - 3)), vehicles,
+               time_limit_seconds=2)
+inner = sample["internal"]
+assert inner["day_cost_bound_rp"] > sample["total_cost"], inner
+# (The reported bound is rounded to whole rupiah, so allow 2 Rp.)
+assert abs(inner["flexible_penalty_rp"] - flexible_penalty_rp(inner["day_cost_bound_rp"])) <= 2, inner
+assert inner["flexible_penalty_rp"] > inner["day_cost_bound_rp"], inner
+assert inner["must_penalty_rp"] > 3 * inner["flexible_penalty_rp"] + inner["day_cost_bound_rp"], inner
 
 # Check 3: a flexible order is never dropped just to save money. With room
 # for everything, marking every order flexible changes nothing.
@@ -92,7 +100,32 @@ assert fuller["quantity"].sum() == CAPACITY + 7
 two = solve(flexible(fuller, ["O06", "O11"]), vehicles, time_limit_seconds=3)
 assert skipped_ids(two) == ["O06", "O11"], two["skipped"]
 
-# Check 6: the CLI says a skipped order was flexible, and a bad value stops
+# Check 6: a much more expensive day (a bigger business). Same orders, but
+# every cost is 100x: Rp 250.000/km, Rp 4.000.000/h, Rp 32.000.000 per day,
+# Rp 5.000.000 per van used. The day now costs tens of millions, far above the
+# old fixed Rp 2.000.000 flexible penalty, so the penalties must scale up.
+pricey = vehicles.assign(cost_per_km=vehicles["cost_per_km"] * 100,
+                         driver_cost_per_hour=vehicles["driver_cost_per_hour"] * 100,
+                         driver_cost_per_day=vehicles["driver_cost_per_day"] * 100,
+                         fixed_cost=5_000_000)
+exp_base = solve(orders, pricey, time_limit_seconds=2)
+assert exp_base["skipped"] == [] and exp_base["total_cost"] > 20_000_000, exp_base["total_cost"]
+# Kelapa Gading alone adds more than the old Rp 2.000.000 to the day, so a
+# fixed penalty of that size would have dropped it just to save money.
+without_o08 = solve(orders[orders["order_id"] != "O08"], pricey, time_limit_seconds=2)
+o08_extra = exp_base["total_cost"] - without_o08["total_cost"]
+assert o08_extra > 2_000_000, o08_extra
+# With every order flexible and room for all, nothing is dropped.
+exp_flex = solve(orders.assign(priority="flexible"), pricey, time_limit_seconds=2)
+assert exp_flex["skipped"] == [], exp_flex["skipped"]
+assert exp_flex["internal"]["flexible_penalty_rp"] > exp_flex["total_cost"]
+# Vans too full: still the flexible order goes, not the expensive must one.
+exp_full = solve(flexible(full, ["O06"]), pricey, time_limit_seconds=2)
+assert skipped_ids(exp_full) == ["O06"], exp_full["skipped"]
+exp_two = solve(flexible(fuller, ["O06", "O11"]), pricey, time_limit_seconds=3)
+assert skipped_ids(exp_two) == ["O06", "O11"], exp_two["skipped"]
+
+# Check 7: the CLI says a skipped order was flexible, and a bad value stops
 # with a clear message instead of a traceback.
 with tempfile.TemporaryDirectory() as tmp:
     path = Path(tmp) / "orders.csv"
@@ -111,4 +144,5 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "priority must be must, flexible or blank, not 'low'" in bad.stderr, bad.stderr
 
 print(f"Priority check OK: vans 1 box too full -> all must drops O08 (Rp {all_must['total_cost']:,}); "
-      f"with O06 flexible, O06 dropped instead; 2 flexible dropped before 1 must")
+      f"with O06 flexible, O06 dropped instead; 2 flexible dropped before 1 must; "
+      f"100x costs day Rp {exp_base['total_cost']:,} (O08 adds Rp {o08_extra:,}), nothing flexible dropped")

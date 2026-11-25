@@ -26,29 +26,59 @@ DAY_SECONDS = 24 * 3600
 WAIT_COST_PER_S = max(1, round(WAITING_COST_RP_PER_HOUR * COST_SCALE / 3600))
 FINISH_COST_PER_S = max(1, round(FINISH_TIEBREAK_RP_PER_HOUR * COST_SCALE / 3600))
 
-# Cost the solver "pays" for skipping an order, in rupiah. Internal only: never
-# shown to drivers or owners. (In build step 6 courier orders get their
-# courier fee instead.)
+# Cost the solver "pays" for skipping an order. Internal only: never shown to
+# drivers or owners. (In build step 6 courier orders get their courier fee.)
 #
-# Must orders (priority blank or "must"): far above the cost of any realistic
-# route, so they are only skipped when they truly cannot fit.
-DROP_PENALTY_RP = 10_000_000
-# Flexible orders: smaller, but still about 4 times the whole sample day
-# (both vans, about Rp 507.000), so a flexible order is never dropped just to
-# save route cost, only when something has to go.
-FLEXIBLE_DROP_PENALTY_RP = 2_000_000
+# The penalties scale with each run's own data, so they work the same for two
+# vans or fifty. day_cost_bound_rp() works out a cost that NO plan for the day
+# can exceed, then:
+#   flexible = FLEXIBLE_PENALTY_MULTIPLE x that bound. Dropping a flexible
+#              order can never save money, even if it saved the whole day.
+#   must     = (number of flexible orders + 1) x the flexible penalty. More
+#              than dropping every flexible order AND the whole route cost.
+FLEXIBLE_PENALTY_MULTIPLE = 2
 
 
-def drop_penalties(orders):
-    """Rupiah penalty for skipping each order, by its priority.
+def day_cost_bound_rp(vehicles, dist_m, starts, first_order_node):
+    """An upper bound on the solver's cost for the whole day, in rupiah.
 
-    So that dropping ANY number of flexible orders always beats dropping one
-    must order, the must penalty is raised above all flexible penalties
-    together when there are many flexible orders (never below DROP_PENALTY_RP).
+    Penalties are left out; everything else the solver counts is in, including
+    the internal waiting and finish costs.
+      - km: every van leaves its start at most once and every order's place at
+        most once, so the day's km is at most the longest leg out of each of
+        those places, added up. Priced at the highest cost per km.
+      - each van: its fixed cost, plus its driver for the whole shift (or the
+        day rate), plus waiting and finish costs for the whole shift (waiting
+        and finish time can't be longer than the shift).
     """
+    def longest_leg_km(node):
+        return max(dist_m[node]) / 1000
+
+    places = list(starts) + list(range(first_order_node, len(dist_m)))
+    km = sum(longest_leg_km(node) for node in places)
+    bound = km * max(float(v["cost_per_km"]) for v in vehicles)
+    for v in vehicles:
+        shift_s = hhmm_to_seconds(v["shift_end"]) - hhmm_to_seconds(v["shift_start"])
+        if pay_mode(v) == "daily":
+            driver = float(v["driver_cost_per_day"])
+        else:
+            driver = shift_s / 3600 * float(v["driver_cost_per_hour"])
+        steering = shift_s * (WAIT_COST_PER_S + FINISH_COST_PER_S) / COST_SCALE
+        bound += float(v["fixed_cost"]) + driver + steering
+    return bound
+
+
+def flexible_penalty_rp(bound_rp):
+    """Penalty for skipping a flexible order: a multiple of the day's cost bound."""
+    return int(FLEXIBLE_PENALTY_MULTIPLE * bound_rp) + 1
+
+
+def drop_penalties(orders, bound_rp):
+    """Rupiah penalty for skipping each order, by its priority (see above)."""
     levels = [priority(o) for o in orders]
-    must = max(DROP_PENALTY_RP, (levels.count("flexible") + 1) * FLEXIBLE_DROP_PENALTY_RP)
-    return [must if p == "must" else FLEXIBLE_DROP_PENALTY_RP for p in levels]
+    flexible = flexible_penalty_rp(bound_rp)
+    must = (levels.count("flexible") + 1) * flexible
+    return [must if p == "must" else flexible for p in levels]
 
 
 def hhmm_to_seconds(text):
@@ -535,11 +565,12 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     starts = list(range(num_vehicles))
     ends = list(range(num_vehicles, 2 * num_vehicles))
     windows = [planning_window(o, buffer_s) for o in orders]
-    penalties = drop_penalties(orders)
     n = len(locations)
 
     # ---- 2. Travel times and distances (one OSRM call) --------------------
     time_m, dist_m = get_travel_matrix(locations)
+    cost_bound = day_cost_bound_rp(vehicles, dist_m, starts, first_order_node)
+    penalties = drop_penalties(orders, cost_bound)
 
     def leg_factor(i, j, t):
         """Traffic factor for driving i -> j, leaving at t."""
@@ -672,6 +703,12 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         # The solver's internal score (hundredths of a rupiah, drop penalties
         # included). For tests and debugging only; never show it in the UI.
         "solver_objective": best["plan"]["objective"],
+        # Also for tests only: the day's cost bound and the two penalty levels (Rp).
+        "internal": {
+            "day_cost_bound_rp": round(cost_bound),
+            "flexible_penalty_rp": flexible_penalty_rp(cost_bound),
+            "must_penalty_rp": max(penalties) if penalties else None,
+        },
     }
 
 
