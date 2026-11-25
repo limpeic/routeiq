@@ -19,7 +19,7 @@ python3 -m venv .venv
 .venv/bin/pip install -e .          # makes `import routeiq` work from any script
 ```
 
-- Plan routes: `.venv/bin/python solve.py` (options: `--orders`, `--vehicles`, `--time-limit`, `--date YYYY-MM-DD`, `--traffic`, `--no-traffic`, `--at-risk-pct`, `--maybe-pct`)
+- Plan routes: `.venv/bin/python solve.py` (options: `--orders`, `--vehicles`, `--time-limit`, `--date YYYY-MM-DD`, `--traffic`, `--no-traffic`, `--at-risk-pct`, `--maybe-pct`, `--objective`)
 - Check the travel matrix (calls OSRM): `.venv/bin/python tests/check_travel.py`
 - Check the solver: `.venv/bin/python tests/check_solver.py`
 - Check skipped-order handling: `.venv/bin/python tests/check_skipped.py`
@@ -34,6 +34,7 @@ python3 -m venv .venv
 - Check the include column: `.venv/bin/python tests/check_include.py`
 - Check order priority: `.venv/bin/python tests/check_priority.py`
 - Check delivery confidence labels: `.venv/bin/python tests/check_confidence.py`
+- Check objectives: `.venv/bin/python tests/check_objectives.py`
 
 Planning defaults live in `routeiq/settings.py`. In `orders.csv`, `service_min` (unloading minutes) is optional: a blank cell uses `DEFAULT_UNLOAD_MIN` (10), or the `--default-unload-min` CLI flag. `tw_start` / `tw_end` are optional too: a blank side has no limit, so a fully blank window means any time within the van's working hours.
 
@@ -56,6 +57,8 @@ Include column: optional `include` in `orders.csv`. Blank or `yes` = plan it tod
 Priority column: optional `priority` in `orders.csv` (blank or `must`, or `flexible`). Drop penalties scale with each run's data: `day_cost_bound_rp()` is an upper bound on the day's solver cost (longest leg out of each van start and order place, at the highest cost per km, plus each van's fixed cost, full-shift driver pay or day rate, and full-shift steering costs). Flexible penalty = `FLEXIBLE_PENALTY_MULTIPLE` (2) x the bound, so dropping one never saves money. Must penalty = (number of flexible orders + 1) x flexible, so any number of flexible orders go before one must order. Skipped flexible orders print "flexible order: dropped before any must order". Penalties are internal and never printed (`result["internal"]` is for tests only).
 
 Delivery confidence labels (labels only, the plan never changes; settings `AT_RISK_TRAFFIC_WORSE_PCT` and `MAYBE_TRAFFIC_LIGHTER_PCT`, both 25, 0 = off): AT RISK re-times the chosen plan (same stops and departures) with every traffic factor x1.25; a stop arriving after its real window end gets `at_risk_late_min`. MAYBE (only when something is skipped) plans again with factors x0.75, with delivered orders given a penalty above all skipped ones combined so nothing delivered is swapped out; a skipped order delivered in that light plan with no broken rules gets `maybe = True`. With no traffic table the factors start from 1.0, so "lighter" means faster than plain OSRM. The sample has no AT RISK stops at 25% (wide windows plus the buffer).
+
+Objectives: `solve(objective=...)` / `--objective` (default `cost`). `objective_weights()` gives each van its solver points per km, per second of span, fixed, waiting and finish. `cost` = hundredths of a rupiah (exactly the real costs). `distance` = 10.000 points per metre, the same for every van, no driver or fixed costs; waiting and finish stay on as tie-breakers worth 3,6 m and 0,36 m per hour. `objective_bound()` (an upper bound on the day's score in points) sizes the drop penalties for every objective. Reports always show real cost, time and distance. Sample: lowest cost 95,4 km Rp 506.893; shortest distance 80,5 km Rp 543.055.
 
 Internal steering costs (all pay modes, never in reported costs; `settings.py`): `WAITING_COST_RP_PER_HOUR` (Rp 3.000/h of waiting for a window, OR-Tools slack cost) and `FINISH_TIEBREAK_RP_PER_HOUR` (Rp 100/h of finish time after shift start, a soft upper bound on the end time). Both are kept far below km and driver costs so they only decide between near-equal plans. Tests check that solver objective = reported cost + `steering_cost_rp()`. When a van arrives before a window opens, the stop shows the wait.
 
@@ -124,6 +127,12 @@ Always report cost, time and distance regardless of objective.
    - (a) At risk: after planning, re-time the final plan with traffic factors 25% worse. Flag any stop that would then miss its window as "AT RISK", with how late it would be. Don't change the plan, only flag.
    - (b) Maybe: for each skipped order, check whether it would fit with traffic factors 25% lighter. If yes, label it "MAYBE (possible if traffic is light)" instead of plain skipped.
    - Both percentages are settings. Add a test for each label.
+
+### Step 3 checklist (one at a time; test, commit, then wait for Lim's OK)
+
+- [x] 1. Objective setting plus shortest distance (solver points per objective; penalties sized in the objective's own units)
+- [ ] 2. Fastest: explain the choices for "finish time of the last vehicle" and recommend one first, wait for Lim's answer before coding
+- [ ] 3. Balanced: explain how cost and finish time are put on one slider and recommend one first, wait for Lim's answer before coding
 
 ## Courier feature (later, build step 6)
 

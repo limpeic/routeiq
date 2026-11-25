@@ -5,6 +5,7 @@ Usage (from the project root):
     .venv/bin/python solve.py --orders data/orders.csv --vehicles data/vehicles.csv --time-limit 10
     .venv/bin/python solve.py --date 2026-11-28        (a Saturday: weekend traffic)
     .venv/bin/python solve.py --no-traffic             (plain OSRM times)
+    .venv/bin/python solve.py --objective distance     (shortest distance instead of lowest cost)
 """
 
 import argparse
@@ -16,7 +17,7 @@ import pandas as pd
 from routeiq.orders import load_orders
 from routeiq.settings import (AT_RISK_TRAFFIC_WORSE_PCT, DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
                               MAYBE_TRAFFIC_LIGHTER_PCT)
-from routeiq.solver import solve
+from routeiq.solver import OBJECTIVE_LABELS, OBJECTIVES, solve
 from routeiq.traffic import TrafficTable
 from routeiq.travel import TravelMatrixError
 
@@ -38,6 +39,8 @@ def main():
     parser.add_argument("--orders", default="data/orders.csv")
     parser.add_argument("--vehicles", default="data/vehicles.csv")
     parser.add_argument("--time-limit", type=int, default=5, help="solver seconds")
+    parser.add_argument("--objective", choices=OBJECTIVES, default="cost",
+                        help="what to minimize (cost, time and distance are always reported)")
     parser.add_argument("--default-unload-min", type=int, default=DEFAULT_UNLOAD_MIN,
                         help="minutes per stop when an order's service_min is blank")
     parser.add_argument("--safety-buffer-min", type=int, default=DEFAULT_SAFETY_BUFFER_MIN,
@@ -60,7 +63,8 @@ def main():
         result = solve(orders, vehicles, time_limit_seconds=args.time_limit,
                        default_unload_min=args.default_unload_min,
                        safety_buffer_min=args.safety_buffer_min, traffic=traffic,
-                       at_risk_worse_pct=args.at_risk_pct, maybe_lighter_pct=args.maybe_pct)
+                       at_risk_worse_pct=args.at_risk_pct, maybe_lighter_pct=args.maybe_pct,
+                       objective=args.objective)
     except TravelMatrixError as exc:
         sys.exit(f"Travel times unavailable: {exc}")
     except ValueError as exc:  # a bad value in a CSV, e.g. include = "maybe" or priority = "low"
@@ -69,6 +73,7 @@ def main():
     if not result["ok"]:
         sys.exit(result["message"])
 
+    print(f"Objective: {OBJECTIVE_LABELS[result['objective']]}")
     print(f"Safety buffer: arrive at least {args.safety_buffer_min} min before each window ends")
     t = result["traffic"]
     if not t["enabled"]:
