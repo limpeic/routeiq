@@ -97,5 +97,11 @@ with tempfile.TemporaryDirectory() as tmp:
     assert bad.returncode != 0 and "Traceback" not in bad.stderr, bad.stderr
     assert "include must be yes, no or blank, not 'maybe'" in bad.stderr, bad.stderr
 
+# Check 8: the demo file is the sample plus an include column with exactly
+# one "no" (O08), and nothing else changed.
+demo = load_orders(DATA / "orders_demo.csv")
+assert list(demo.loc[demo["include"] == "no", "order_id"]) == ["O08"]
+assert demo.drop(columns="include").equals(orders), "orders_demo.csv drifted from orders.csv"
+
 print(f"Include check OK: O03 and O08 not planned today, {len(planned_ids(r))} orders delivered, "
       f"Rp {r['total_cost']:,} (same as deleting the rows); bad values rejected")
