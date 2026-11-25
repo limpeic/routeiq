@@ -31,6 +31,7 @@ python3 -m venv .venv
 - Check traffic factors: `.venv/bin/python tests/check_traffic.py`
 - Check stop details: `.venv/bin/python tests/check_details.py`
 - Check driver pay modes: `.venv/bin/python tests/check_pay.py`
+- Check the include column: `.venv/bin/python tests/check_include.py`
 
 Planning defaults live in `routeiq/settings.py`. In `orders.csv`, `service_min` (unloading minutes) is optional: a blank cell uses `DEFAULT_UNLOAD_MIN` (10), or the `--default-unload-min` CLI flag. `tw_start` / `tw_end` are optional too: a blank side has no limit, so a fully blank window means any time within the van's working hours.
 
@@ -47,6 +48,8 @@ Because OR-Tools needs fixed travel times, the solver plans in rounds (max 4): g
 Stop details: optional `contact_name`, `phone`, `items` and `notes` columns in `orders.csv` are ignored by the solver and printed under each stop (blanks left out). `customer` stays the stop's place name. Always read orders with `routeiq.orders.load_orders()`, which keeps text columns as text (a plain `pd.read_csv` drops a phone number's leading 0).
 
 Driver pay modes: optional `pay_mode` column in `vehicles.csv` (blank = `hourly_flexible`). `hourly_flexible` and `daily` may leave any time after shift start; `hourly_fixed` pins departure to shift start and pays from then to return. `daily` adds `driver_cost_per_day` as a fixed cost when the van is used, with no hourly span cost. In the sample, Van 1 is hourly_flexible and Van 2 is daily (Rp 320.000).
+
+Include column: optional `include` in `orders.csv`. Blank or `yes` = plan it today, `no` = leave it out. `solve()` removes those orders before planning and returns them in `not_planned` (printed as "NOT PLANNED TODAY", separate from skipped; no km, cost or capacity). Any other value is an error, so a typo cannot silently drop an order.
 
 Internal steering costs (all pay modes, never in reported costs; `settings.py`): `WAITING_COST_RP_PER_HOUR` (Rp 3.000/h of waiting for a window, OR-Tools slack cost) and `FINISH_TIEBREAK_RP_PER_HOUR` (Rp 100/h of finish time after shift start, a soft upper bound on the end time). Both are kept far below km and driver costs so they only decide between near-equal plans. Tests check that solver objective = reported cost + `steering_cost_rp()`. When a van arrives before a window opens, the stop shows the wait.
 
@@ -109,7 +112,7 @@ Always report cost, time and distance regardless of objective.
    - "daily": a fixed cost when the van is used; the van may leave any time after shift start.
    - (Revised: all modes get small internal costs for waiting and for finishing late.)
 
-- [ ] 10. Optional "include" column in orders.csv: blank or yes = include, no = leave out of today's plan. Excluded orders are listed separately in the output as "Not planned today", not as skipped.
+- [x] 10. Optional "include" column in orders.csv: blank or yes = include, no = leave out of today's plan. Excluded orders are listed separately in the output as "Not planned today", not as skipped.
 - [ ] 11. Optional "priority" column in orders.csv: blank or "must" = current huge drop penalty, "flexible" = a smaller penalty that is still far above any route cost, so flexible orders are only dropped before must orders when something has to be dropped. Skipped flexible orders should say so in the output. Add a test where the vans are too full and a flexible order gets dropped instead of a must order.
 - [ ] 12. Delivery confidence labels:
    - (a) At risk: after planning, re-time the final plan with traffic factors 25% worse. Flag any stop that would then miss its window as "AT RISK", with how late it would be. Don't change the plan, only flag.

@@ -8,7 +8,7 @@ import pandas as pd
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from routeiq.links import google_maps_link, waze_link
-from routeiq.orders import stop_details
+from routeiq.orders import included, stop_details
 from routeiq.settings import (DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
                               FINISH_TIEBREAK_RP_PER_HOUR, WAITING_COST_RP_PER_HOUR)
 from routeiq.traffic import area_of, normalise_area
@@ -478,6 +478,15 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     # pandas gives numpy numbers; OR-Tools wants plain Python ones, so convert.
     orders = orders.to_dict("records")
     vehicles = vehicles.to_dict("records")
+
+    # Orders marked include = "no" are left out of today's plan before anything
+    # else happens: the solver never sees them. They are listed separately as
+    # "not planned today", which is different from skipped (the solver tried
+    # and could not fit them).
+    not_planned = [{"order_id": o["order_id"], "customer": o["customer"],
+                    "quantity": int(o["quantity"]), "window": order_window(o)[2]}
+                   for o in orders if not included(o)]
+    orders = [o for o in orders if included(o)]
     num_vehicles = len(vehicles)
 
     # ---- 1. Lay out the nodes -------------------------------------------
@@ -542,7 +551,8 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         leave_guess.update(leave_at)
 
     if not rounds:
-        return {"ok": False, "message": "No feasible plan found. Check capacities, time windows and shifts."}
+        return {"ok": False, "message": "No feasible plan found. Check capacities, time windows and shifts.",
+                "not_planned": not_planned}
 
     best = best_round(rounds)
 
@@ -620,6 +630,8 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         "ok": True,
         "routes": routes,
         "skipped": skipped,
+        # Left out on purpose (include = no). Not skipped, not in any total.
+        "not_planned": not_planned,
         # Rules the re-timed plan breaks (e.g. late at a stop). Empty is good.
         "warnings": best["problems"],
         "traffic": {

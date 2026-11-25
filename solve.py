@@ -57,6 +57,8 @@ def main():
                        safety_buffer_min=args.safety_buffer_min, traffic=traffic)
     except TravelMatrixError as exc:
         sys.exit(f"Travel times unavailable: {exc}")
+    except ValueError as exc:  # a bad value in a CSV, e.g. include = "maybe"
+        sys.exit(f"Problem in the input files: {exc}")
 
     if not result["ok"]:
         sys.exit(result["message"])
@@ -115,6 +117,12 @@ def main():
             print(f"  {s['order_id']}  {s['customer']:<24} {s['quantity']:>2} boxes, "
                   f"window {s['window']}")
             print(f"       reason: {s['reason'].upper()}: {s['detail']}")
+        print("=" * 72)
+    if result["not_planned"]:
+        print(f"NOT PLANNED TODAY ({len(result['not_planned'])}), include = no:")
+        for s in result["not_planned"]:
+            print(f"  {s['order_id']}  {s['customer']:<24} {s['quantity']:>2} boxes, "
+                  f"window {s['window']}")
         print("=" * 72)
     if result["warnings"]:
         print("WARNINGS (the re-timed plan breaks these rules):")

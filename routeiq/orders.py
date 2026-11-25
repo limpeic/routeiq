@@ -8,7 +8,7 @@ silently dropping the leading 0. Text columns are read as text here.
 import pandas as pd
 
 # Columns that are always text, even if they look like numbers.
-TEXT_COLUMNS = ["order_id", "customer", "area", "contact_name", "phone", "items", "notes"]
+TEXT_COLUMNS = ["order_id", "customer", "area", "include", "contact_name", "phone", "items", "notes"]
 
 # Shown to the driver for each stop; the solver never looks at these.
 DETAIL_COLUMNS = ["contact_name", "phone", "items", "notes"]
@@ -30,3 +30,19 @@ def stop_details(order):
         text = None if pd.isna(value) else str(value).strip()
         details[column] = text or None
     return details
+
+
+def included(order):
+    """Is this order part of today's plan? Reads the optional "include" column.
+
+    Blank (or no column) or "yes" means include; "no" means leave it out of
+    today's plan. Capitals and spaces don't matter. Anything else is an error,
+    so a typo like "noo" can't silently drop or keep an order.
+    """
+    value = order.get("include")
+    if pd.isna(value) or str(value).strip() == "":
+        return True
+    text = str(value).strip().lower()
+    if text in ("yes", "no"):
+        return text == "yes"
+    raise ValueError(f"Order {order.get('order_id')}: include must be yes, no or blank, not {value!r}")
