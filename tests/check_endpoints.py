@@ -65,6 +65,19 @@ assert order_ids(r["routes"][1]) == ["O11"], r["routes"]
 idle = solve(orders.iloc[0:0], vehicles.assign(max_hours=0.25), time_limit_seconds=1)
 assert idle["ok"] and not any(x["used"] for x in idle["routes"]), idle
 
+# Check 5: an unused van's start -> end hop costs 0 km and Rp 0, both in the
+# printed totals and in the solver's own objective.
+assert idle["total_km"] == 0 and idle["total_cost"] == 0, idle
+assert idle["solver_objective"] == 0, idle["solver_objective"]
+# One small order: one van used, the other idle. The idle van adds nothing, so
+# the solver's objective (hundredths of a rupiah) matches the printed total.
+# Allow 1 Rp per minute of rounding in the per-second driver cost.
+one = solve(orders[orders["order_id"] == "O11"], vehicles, time_limit_seconds=1)
+idle_vans = [x for x in one["routes"] if not x["used"]]
+assert len(idle_vans) == 1 and idle_vans[0]["km"] == 0 and idle_vans[0]["cost"] == 0, idle_vans
+assert abs(one["solver_objective"] / 100 - one["total_cost"]) <= one["total_shift_min"], (
+    one["solver_objective"], one["total_cost"])
+
 print("Endpoint check OK: "
       + "; ".join(f"{x['name']} ends {x['return']} after {order_ids(x)[-1]}"
                   for x in result["routes"] if x["used"])

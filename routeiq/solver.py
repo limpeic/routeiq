@@ -352,6 +352,10 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         back = solution.Value(time_dim.CumulVar(index))
 
         used = len(stops) > 0
+        if not used:
+            # An unused van's route is OR-Tools' empty "start -> end" hop. It
+            # doesn't actually drive, so zero everything BEFORE the cost sum.
+            km, drive_s = 0.0, 0
         shift_s = (back - depart) if used else 0
         cost = (km * float(v["cost_per_km"])
                 + shift_s / 3600 * float(v["driver_cost_per_hour"])
@@ -366,8 +370,8 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             "load": load,
             "capacity": int(v["capacity"]),
             "max_hours": (max_work_seconds(v) / 3600) if max_work_seconds(v) else None,
-            "km": km if used else 0.0,
-            "drive_min": drive_s / 60 if used else 0.0,
+            "km": km,
+            "drive_min": drive_s / 60,
             "shift_min": shift_s / 60,
             "cost": round(cost),
         })
@@ -397,4 +401,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         "total_drive_min": sum(r["drive_min"] for r in routes),
         "total_shift_min": sum(r["shift_min"] for r in routes),
         "total_cost": sum(r["cost"] for r in routes),
+        # The solver's internal score (hundredths of a rupiah, drop penalties
+        # included). For tests and debugging only; never show it in the UI.
+        "solver_objective": solution.ObjectiveValue(),
     }
