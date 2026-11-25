@@ -28,3 +28,14 @@ WAITING_COST_RP_PER_HOUR = 3000
 # A tie-breaker only, 30 times smaller than the waiting cost: given two plans
 # that are otherwise equal, prefer the one that finishes earlier.
 FINISH_TIEBREAK_RP_PER_HOUR = 100
+
+# Delivery confidence labels (checked after planning; they never change the plan).
+#
+# AT RISK: drive the final plan again with every traffic factor this much
+# WORSE (25 -> x1.25). A stop that would then arrive after its window ends is
+# flagged "AT RISK", with how late it would be.
+AT_RISK_TRAFFIC_WORSE_PCT = 25
+# MAYBE: plan again with every traffic factor this much LIGHTER (25 -> x0.75).
+# A skipped order that would then fit is labelled "MAYBE (possible if traffic
+# is light)" instead of plain skipped.
+MAYBE_TRAFFIC_LIGHTER_PCT = 25

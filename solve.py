@@ -14,7 +14,8 @@ import sys
 import pandas as pd
 
 from routeiq.orders import load_orders
-from routeiq.settings import DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN
+from routeiq.settings import (AT_RISK_TRAFFIC_WORSE_PCT, DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
+                              MAYBE_TRAFFIC_LIGHTER_PCT)
 from routeiq.solver import solve
 from routeiq.traffic import TrafficTable
 from routeiq.travel import TravelMatrixError
@@ -45,6 +46,10 @@ def main():
                         help="delivery date, YYYY-MM-DD (picks weekday or weekend traffic); default today")
     parser.add_argument("--traffic", default="data/traffic.csv", help="traffic factor table")
     parser.add_argument("--no-traffic", action="store_true", help="ignore traffic, use plain OSRM times")
+    parser.add_argument("--at-risk-pct", type=int, default=AT_RISK_TRAFFIC_WORSE_PCT,
+                        help="flag stops that would be late with traffic this %% worse (0 = off)")
+    parser.add_argument("--maybe-pct", type=int, default=MAYBE_TRAFFIC_LIGHTER_PCT,
+                        help="label skipped orders that would fit with traffic this %% lighter (0 = off)")
     args = parser.parse_args()
 
     orders = load_orders(args.orders)
@@ -54,7 +59,8 @@ def main():
     try:
         result = solve(orders, vehicles, time_limit_seconds=args.time_limit,
                        default_unload_min=args.default_unload_min,
-                       safety_buffer_min=args.safety_buffer_min, traffic=traffic)
+                       safety_buffer_min=args.safety_buffer_min, traffic=traffic,
+                       at_risk_worse_pct=args.at_risk_pct, maybe_lighter_pct=args.maybe_pct)
     except TravelMatrixError as exc:
         sys.exit(f"Travel times unavailable: {exc}")
     except ValueError as exc:  # a bad value in a CSV, e.g. include = "maybe" or priority = "low"
@@ -92,6 +98,10 @@ def main():
                   f"{s['quantity']:>2} boxes, {s['unload_min']} min stop")
             print(f"    drive {s['drive_min']:.0f} min (traffic x{s['traffic_factor']:.2f}), "
                   f"area {s['area']}")
+            if s["at_risk_late_min"] is not None:
+                print(f"    AT RISK: {s['at_risk_late_min']} min late if traffic is "
+                      f"{result['confidence']['at_risk_worse_pct']}% worse "
+                      f"(window ends {s['window_end']})")
             if s["wait_min"] >= 1:
                 print(f"    arrives {s['arrived']}, wait {s['wait_min']:.0f} min "
                       f"(window opens {s['arrival']})")
@@ -114,11 +124,20 @@ def main():
     if result["skipped"]:
         print(f"SKIPPED ORDERS ({len(result['skipped'])}), NOT DELIVERED:")
         for s in result["skipped"]:
+            label = "  MAYBE (possible if traffic is light)" if s["maybe"] else ""
             print(f"  {s['order_id']}  {s['customer']:<24} {s['quantity']:>2} boxes, "
-                  f"window {s['window']}")
+                  f"window {s['window']}{label}")
             print(f"       reason: {s['reason'].upper()}: {s['detail']}")
             if s["priority"] == "flexible":
                 print("       flexible order: dropped before any must order")
+        print("=" * 72)
+    at_risk = [s for r in result["routes"] for s in r["stops"] if s["at_risk_late_min"] is not None]
+    if at_risk:
+        print(f"AT RISK ({len(at_risk)}), would be late if traffic is "
+              f"{result['confidence']['at_risk_worse_pct']}% worse:")
+        for s in at_risk:
+            print(f"  {s['order_id']}  {s['customer']:<24} planned {s['arrival']}, "
+                  f"window {s['window']}, {s['at_risk_late_min']} min late")
         print("=" * 72)
     if result["not_planned"]:
         print(f"NOT PLANNED TODAY ({len(result['not_planned'])}), include = no:")

@@ -4,13 +4,16 @@ Input: an orders table and a vehicles table (pandas DataFrames, same columns as
 the sample CSVs). Output: a plain dict with each van's stops, times and totals.
 """
 
+import math
+
 import pandas as pd
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from routeiq.links import google_maps_link, waze_link
 from routeiq.orders import included, priority, stop_details
-from routeiq.settings import (DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
-                              FINISH_TIEBREAK_RP_PER_HOUR, WAITING_COST_RP_PER_HOUR)
+from routeiq.settings import (AT_RISK_TRAFFIC_WORSE_PCT, DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
+                              FINISH_TIEBREAK_RP_PER_HOUR, MAYBE_TRAFFIC_LIGHTER_PCT,
+                              WAITING_COST_RP_PER_HOUR)
 from routeiq.traffic import area_of, normalise_area
 from routeiq.travel import get_travel_matrix
 
@@ -507,10 +510,13 @@ MAX_TRAFFIC_ROUNDS = 4
 
 
 def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNLOAD_MIN,
-          safety_buffer_min=DEFAULT_SAFETY_BUFFER_MIN, traffic=None):
+          safety_buffer_min=DEFAULT_SAFETY_BUFFER_MIN, traffic=None,
+          at_risk_worse_pct=AT_RISK_TRAFFIC_WORSE_PCT, maybe_lighter_pct=MAYBE_TRAFFIC_LIGHTER_PCT):
     """Plan the day.
 
     traffic: a TrafficTable (see traffic.py), or None for plain OSRM times.
+    at_risk_worse_pct / maybe_lighter_pct: the confidence labels (see step 4
+    below and settings.py). 0 turns a label off.
 
     How traffic works. OR-Tools needs ONE fixed travel time per pair of
     places, but traffic depends on WHEN the van drives, which the solver is
@@ -576,40 +582,82 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         """Traffic factor for driving i -> j, leaving at t."""
         return 1.0 if traffic is None else traffic.leg_factor(areas[i], areas[j], t)
 
+    def scaled(factor_scale):
+        """leg_factor with every factor multiplied (1.25 = 25% worse traffic)."""
+        return lambda i, j, t: leg_factor(i, j, t) * factor_scale
+
     # ---- 3. Plan in rounds ------------------------------------------------
-    leave_guess = _first_guess(vehicles, windows, service, starts, first_order_node)
-    rounds = []
-    for round_no in range(1, (MAX_TRAFFIC_ROUNDS if traffic else 1) + 1):
-        # Each leg's factor comes from when we think the van leaves its start.
-        planned_f = [[leg_factor(i, j, leave_guess.get(i, 0)) for j in range(n)] for i in range(n)]
-        travel = [[round(time_m[i][j] * planned_f[i][j]) for j in range(n)] for i in range(n)]
-        plan = _route_once(travel, dist_m, demands, service, windows, penalties, vehicles, starts, ends,
-                           first_order_node, time_limit_seconds)
-        if plan is None:
-            break  # no plan this round, so no real times to improve the guess with
+    def plan_in_rounds(leg_factor, penalties):
+        """Solve and re-time in rounds (see above). Returns the list of rounds."""
+        leave_guess = _first_guess(vehicles, windows, service, starts, first_order_node)
+        rounds = []
+        for round_no in range(1, (MAX_TRAFFIC_ROUNDS if traffic else 1) + 1):
+            # Each leg's factor comes from when we think the van leaves its start.
+            planned_f = [[leg_factor(i, j, leave_guess.get(i, 0)) for j in range(n)] for i in range(n)]
+            travel = [[round(time_m[i][j] * planned_f[i][j]) for j in range(n)] for i in range(n)]
+            plan = _route_once(travel, dist_m, demands, service, windows, penalties, vehicles, starts,
+                               ends, first_order_node, time_limit_seconds)
+            if plan is None:
+                break  # no plan this round, so no real times to improve the guess with
 
-        timed, leave_at, problems = _retime(plan, vehicles, orders, windows, service,
-                                            time_m, dist_m, first_order_node, leg_factor)
-        settled = all(leg["factor"] == planned_f[leg["from"]][leg["to"]]
-                      for r in timed for leg in r["legs"])
-        visited = {leg["to"] for r in timed for leg in r["legs"]}
-        skipped_nodes = [first_order_node + k for k in range(len(orders))
-                         if first_order_node + k not in visited]
-        cost = sum(_route_cost(r, v) for r, v in zip(timed, vehicles))
-        rounds.append({"round": round_no, "plan": plan, "timed": timed, "problems": problems,
-                       "skipped_nodes": skipped_nodes, "settled": settled, "cost": cost,
-                       "travel": travel})
-        if settled:
-            break
-        leave_guess.update(leave_at)
+            timed, leave_at, problems = _retime(plan, vehicles, orders, windows, service,
+                                                time_m, dist_m, first_order_node, leg_factor)
+            settled = all(leg["factor"] == planned_f[leg["from"]][leg["to"]]
+                          for r in timed for leg in r["legs"])
+            visited = {leg["to"] for r in timed for leg in r["legs"]}
+            skipped_nodes = [first_order_node + k for k in range(len(orders))
+                             if first_order_node + k not in visited]
+            cost = sum(_route_cost(r, v) for r, v in zip(timed, vehicles))
+            rounds.append({"round": round_no, "plan": plan, "timed": timed, "problems": problems,
+                           "skipped_nodes": skipped_nodes, "settled": settled, "cost": cost,
+                           "travel": travel})
+            if settled:
+                break
+            leave_guess.update(leave_at)
+        return rounds
 
+    rounds = plan_in_rounds(leg_factor, penalties)
     if not rounds:
         return {"ok": False, "message": "No feasible plan found. Check capacities, time windows and shifts.",
                 "not_planned": not_planned}
 
     best = best_round(rounds)
 
-    # ---- 4. Build the report from the best round ---------------------------
+    # ---- 4. Confidence labels (the plan itself never changes) --------------
+    # AT RISK: drive the chosen plan again, same stops and departure times,
+    # with traffic X% worse. Delays carry on to later stops. Any stop that then
+    # arrives after its real window end (not the buffered one) is at risk.
+    late_by = {}  # order node -> seconds late with worse traffic
+    if at_risk_worse_pct > 0:
+        worse, _, _ = _retime(best["plan"], vehicles, orders, windows, service, time_m, dist_m,
+                              first_order_node, scaled(1 + at_risk_worse_pct / 100))
+        for r in worse:
+            for leg in r["legs"]:
+                j = leg["to"]
+                if j >= first_order_node:
+                    late = leg["arrival"] - order_window(orders[j - first_order_node])[1]
+                    if late > 0:
+                        late_by[j] = late
+
+    # MAYBE: plan the day again with traffic X% lighter. Orders delivered in
+    # the real plan get a penalty above all skipped orders' penalties added
+    # together, so the light plan can't "fit" a skipped order by dropping a
+    # delivered one. A skipped order is MAYBE if the light plan delivers it
+    # without breaking any rule.
+    maybe_nodes = set()
+    if maybe_lighter_pct > 0 and best["skipped_nodes"]:
+        k0 = first_order_node
+        skipped_total = sum(penalties[node - k0] for node in best["skipped_nodes"])
+        keep = skipped_total + flexible_penalty_rp(cost_bound)
+        light_penalties = [p if k0 + k in best["skipped_nodes"] else max(p, keep)
+                           for k, p in enumerate(penalties)]
+        light_rounds = plan_in_rounds(scaled(1 - maybe_lighter_pct / 100), light_penalties)
+        if light_rounds:
+            light = best_round(light_rounds)
+            if not light["problems"]:
+                maybe_nodes = set(best["skipped_nodes"]) - set(light["skipped_nodes"])
+
+    # ---- 5. Build the report from the best round ---------------------------
     routes = []
     for v_id, v in enumerate(vehicles):
         r = best["timed"][v_id]
@@ -638,6 +686,12 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                 # above is when unloading starts, i.e. after any wait.
                 "wait_min": leg["wait_s"] / 60,
                 "arrived": seconds_to_hhmm(leg["arrival"] - leg["wait_s"]),
+                # Whole minutes this stop would be late if traffic were
+                # at_risk_worse_pct worse (None = still on time).
+                "at_risk_late_min": math.ceil(late_by[j] / 60) if j in late_by else None,
+                # The real window end, before the buffer (None if no end).
+                "window_end": (seconds_to_hhmm(order_window(o)[1])
+                               if order_window(o)[1] < DAY_SECONDS else None),
                 "google_maps": google_maps_link(lat, lng),
                 "waze": waze_link(lat, lng),
                 # contact_name, phone, items, notes: for the driver only.
@@ -676,6 +730,8 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             "quantity": int(o["quantity"]),
             "window": windows[k][2],
             "priority": priority(o),
+            # Would fit if traffic were maybe_lighter_pct lighter.
+            "maybe": node in maybe_nodes,
             "reason": reason,
             "detail": detail,
         })
@@ -686,6 +742,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         "skipped": skipped,
         # Left out on purpose (include = no). Not skipped, not in any total.
         "not_planned": not_planned,
+        "confidence": {"at_risk_worse_pct": at_risk_worse_pct, "maybe_lighter_pct": maybe_lighter_pct},
         # Rules the re-timed plan breaks (e.g. late at a stop). Empty is good.
         "warnings": best["problems"],
         "traffic": {
