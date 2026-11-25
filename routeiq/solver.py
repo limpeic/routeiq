@@ -36,8 +36,12 @@ FINISH_COST_PER_S = max(1, round(FINISH_TIEBREAK_RP_PER_HOUR * COST_SCALE / 3600
 #   distance: total km only, the same for every van
 #   fastest:  the time the LAST van gets back, then lowest cost among plans
 #             that finish at the same time
-OBJECTIVES = ("cost", "distance", "fastest")
-OBJECTIVE_LABELS = {"cost": "lowest cost", "distance": "shortest distance", "fastest": "fastest"}
+#   balanced: a slider (0 to 100) between lowest cost and fastest, see
+#             balanced_points_per_s()
+OBJECTIVES = ("cost", "distance", "fastest", "balanced")
+OBJECTIVE_LABELS = {"cost": "lowest cost", "distance": "shortest distance", "fastest": "fastest",
+                    "balanced": "balanced"}
+DEFAULT_BALANCE = 50
 
 # Shortest distance works in "points": 1 metre = 10.000 points. The two small
 # internal steering costs (waiting, finishing late) stay on as tie-breakers,
@@ -58,8 +62,8 @@ def objective_weights(objective, vehicles):
       wait_per_s  points per second of waiting (internal)
       finish_per_s points per second of finish time after shift start (internal)
     For "cost", points are hundredths of a rupiah, exactly the real costs.
-    "fastest" uses the cost weights too; the last van's return time is added
-    on top by makespan_points_per_s().
+    "fastest" and "balanced" use the cost weights too; the last van's return
+    time is added on top by makespan_points_per_s().
     """
     if objective not in OBJECTIVES:
         raise ValueError(f"objective must be one of {', '.join(OBJECTIVES)}, not {objective!r}")
@@ -98,16 +102,38 @@ def objective_weights(objective, vehicles):
 FLEXIBLE_PENALTY_MULTIPLE = 2
 
 
-def makespan_points_per_s(objective, cost_bound):
+def makespan_points_per_s(objective, cost_bound, balance=None):
     """Points per second of the LAST van's return time (0 = not counted).
 
     fastest: more than the whole day's cost bound, so one second earlier for
     the last van always beats any cost saving. Cost only decides between
     plans whose last van returns at the same moment.
+    balanced: see balanced_points_per_s(); balance = its reference values.
     """
-    if objective == "fastest":
+    if objective == "fastest" or (objective == "balanced" and balance["slider"] == 100):
         return int(cost_bound) + 1
+    if objective == "balanced":
+        return balanced_points_per_s(balance)
     return 0
+
+
+def balanced_points_per_s(balance):
+    """Points per second of finish time for the balanced slider.
+
+    With w = slider / 100, the best cost C* (lowest-cost plan) and the best
+    finish duration T* (fastest plan, measured from the first shift start),
+    balanced minimizes
+        (1 - w) x (cost - C*) / C*   +   w x (finish - T*) / T*
+    i.e. a mix of "% above the best cost" and "% above the best finish". The
+    C* and T* parts are constants, so that is the same as minimizing
+        cost + (w / (1 - w)) x (C* / T*) x finish
+    which is the cost objective plus this many points per second of finish.
+    At 50, 1% above the best cost weighs the same as 1% above the best finish.
+    """
+    w = balance["slider"] / 100
+    if w == 0 or balance["best_cost_rp"] <= 0 or balance["best_finish_s"] <= 0:
+        return 0
+    return max(1, round(w / (1 - w) * balance["best_cost_rp"] * COST_SCALE / balance["best_finish_s"]))
 
 
 def day_start_s(vehicles):
@@ -121,18 +147,30 @@ def last_return_s(timed_routes, vehicles):
     return max(finishes) if finishes else day_start_s(vehicles)
 
 
-def plan_score(objective, timed_routes, vehicles):
+def plan_score(objective, timed_routes, vehicles, balance=None):
     """How good a re-timed plan is for this objective (smaller is better).
 
     Used to choose between traffic rounds, so each objective is judged by what
     it is trying to minimize.
     """
     cost = sum(_route_cost(r, v) for r, v in zip(timed_routes, vehicles))
+    last = last_return_s(timed_routes, vehicles)
     if objective == "distance":
         return sum(leg["km"] for r in timed_routes for leg in r["legs"])
-    if objective == "fastest":
-        return (last_return_s(timed_routes, vehicles), cost)
+    if objective == "fastest" or (objective == "balanced" and balance["slider"] == 100):
+        return (last, cost)
+    if objective == "balanced":
+        return balanced_pcts(balance, cost, last - day_start_s(vehicles))
     return cost
+
+
+def balanced_pcts(balance, cost, finish_s):
+    """The balanced score, plus % above the best cost and % above the best finish."""
+    w = balance["slider"] / 100
+    cost_pct = 100 * (cost - balance["best_cost_rp"]) / balance["best_cost_rp"] if balance["best_cost_rp"] else 0.0
+    finish_pct = (100 * (finish_s - balance["best_finish_s"]) / balance["best_finish_s"]
+                  if balance["best_finish_s"] else 0.0)
+    return ((1 - w) * cost_pct + w * finish_pct, cost_pct, finish_pct)
 
 
 def objective_bound(weights, vehicles, dist_m, starts, first_order_node, makespan_per_s=0):
@@ -611,11 +649,17 @@ MAX_TRAFFIC_ROUNDS = 4
 def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNLOAD_MIN,
           safety_buffer_min=DEFAULT_SAFETY_BUFFER_MIN, traffic=None,
           at_risk_worse_pct=AT_RISK_TRAFFIC_WORSE_PCT, maybe_lighter_pct=MAYBE_TRAFFIC_LIGHTER_PCT,
-          objective="cost"):
+          objective="cost", balance=DEFAULT_BALANCE, references=None, travel_matrix=None):
     """Plan the day.
 
-    objective: what to minimize, one of OBJECTIVES ("cost", "distance", "fastest"). The
-    result always reports cost, time and distance whatever the objective.
+    objective: what to minimize, one of OBJECTIVES. The result always reports
+    cost, time and distance whatever the objective.
+    balance: the balanced slider, 0 (= lowest cost) to 100 (= fastest).
+    references: for balanced, {"cost": <result>, "fastest": <result>} from
+    earlier solve() calls on the SAME orders and vans (e.g. the comparison
+    mode). Balanced then reuses them instead of solving both again.
+    travel_matrix: (time_m, dist_m) already fetched for these same places, to
+    skip the OSRM call. Balanced passes it to its own reference solves.
 
     traffic: a TrafficTable (see traffic.py), or None for plain OSRM times.
     at_risk_worse_pct / maybe_lighter_pct: the confidence labels (see step 4
@@ -636,6 +680,9 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     """
     buffer_s = safety_buffer_min * 60
     # pandas gives numpy numbers; OR-Tools wants plain Python ones, so convert.
+    if objective == "balanced" and not (isinstance(balance, int) and 0 <= balance <= 100):
+        raise ValueError(f"balance must be a whole number from 0 to 100, not {balance!r}")
+    orders_table, vehicles_table = orders, vehicles  # kept for balanced's reference solves
     orders = orders.to_dict("records")
     vehicles = vehicles.to_dict("records")
     weights = objective_weights(objective, vehicles)
@@ -678,9 +725,28 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     n = len(locations)
 
     # ---- 2. Travel times and distances (one OSRM call) --------------------
-    time_m, dist_m = get_travel_matrix(locations)
+    time_m, dist_m = travel_matrix if travel_matrix is not None else get_travel_matrix(locations)
+
+    # Balanced needs the best cost and the best finish for this day: from the
+    # results it was given, or from a lowest-cost and a fastest solve now.
+    balance_ref = None
+    if objective == "balanced":
+        refs = dict(references or {})
+        for ref_objective in ("cost", "fastest"):
+            if ref_objective not in refs:
+                refs[ref_objective] = solve(
+                    orders_table, vehicles_table, time_limit_seconds, default_unload_min,
+                    safety_buffer_min, traffic, at_risk_worse_pct=0, maybe_lighter_pct=0,
+                    objective=ref_objective, travel_matrix=(time_m, dist_m))
+            ref = refs[ref_objective]
+            if not ref.get("ok") or ref.get("objective") != ref_objective:
+                raise ValueError(f"references[{ref_objective!r}] must be an ok {ref_objective} result")
+        balance_ref = {"slider": balance, "best_cost_rp": refs["cost"]["total_cost"],
+                       "best_finish_s": refs["fastest"]["finish_min"] * 60,
+                       "reused": sorted(set(references or {}) & {"cost", "fastest"})}
+
     cost_bound = objective_bound(weights, vehicles, dist_m, starts, first_order_node)
-    makespan_per_s = makespan_points_per_s(objective, cost_bound)
+    makespan_per_s = makespan_points_per_s(objective, cost_bound, balance_ref)
     bound = objective_bound(weights, vehicles, dist_m, starts, first_order_node, makespan_per_s)
     penalties = drop_penalties(orders, bound)
 
@@ -717,7 +783,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             cost = sum(_route_cost(r, v) for r, v in zip(timed, vehicles))
             rounds.append({"round": round_no, "plan": plan, "timed": timed, "problems": problems,
                            "skipped_nodes": skipped_nodes, "settled": settled, "cost": cost,
-                           "score": plan_score(objective, timed, vehicles),
+                           "score": plan_score(objective, timed, vehicles, balance_ref),
                            "travel": travel})
             if settled:
                 break
@@ -870,6 +936,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         # the day's first shift start.
         "last_return": seconds_to_hhmm(last_return_s(best["timed"], vehicles)),
         "finish_min": (last_return_s(best["timed"], vehicles) - day_start_s(vehicles)) / 60,
+        "balanced": _balanced_report(balance_ref, best, vehicles),
         # The solver's internal score (hundredths of a rupiah, drop penalties
         # included). For tests and debugging only; never show it in the UI.
         "solver_objective": best["plan"]["objective"],
@@ -881,6 +948,19 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             "must_penalty": max(penalties) if penalties else None,
         },
     }
+
+
+def _balanced_report(balance_ref, best, vehicles):
+    """For balanced: the slider, the reference bests, and how far above them this plan is."""
+    if balance_ref is None:
+        return None
+    cost = sum(round(_route_cost(r, v)) for r, v in zip(best["timed"], vehicles))
+    finish_s = last_return_s(best["timed"], vehicles) - day_start_s(vehicles)
+    _, cost_pct, finish_pct = balanced_pcts(balance_ref, cost, finish_s)
+    return {"slider": balance_ref["slider"], "best_cost": balance_ref["best_cost_rp"],
+            "best_finish_min": balance_ref["best_finish_s"] / 60,
+            "cost_pct_above_best": cost_pct, "finish_pct_above_best": finish_pct,
+            "reused": balance_ref["reused"]}
 
 
 def _route_cost(timed_route, v):

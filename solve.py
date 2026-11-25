@@ -7,6 +7,7 @@ Usage (from the project root):
     .venv/bin/python solve.py --no-traffic             (plain OSRM times)
     .venv/bin/python solve.py --objective distance     (shortest distance instead of lowest cost)
     .venv/bin/python solve.py --objective fastest      (last van back as early as possible)
+    .venv/bin/python solve.py --objective balanced --balance 30   (0 = lowest cost ... 100 = fastest)
 """
 
 import argparse
@@ -18,7 +19,7 @@ import pandas as pd
 from routeiq.orders import load_orders
 from routeiq.settings import (AT_RISK_TRAFFIC_WORSE_PCT, DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
                               MAYBE_TRAFFIC_LIGHTER_PCT)
-from routeiq.solver import OBJECTIVE_LABELS, OBJECTIVES, solve
+from routeiq.solver import DEFAULT_BALANCE, OBJECTIVE_LABELS, OBJECTIVES, solve
 from routeiq.traffic import TrafficTable
 from routeiq.travel import TravelMatrixError
 
@@ -42,6 +43,8 @@ def main():
     parser.add_argument("--time-limit", type=int, default=5, help="solver seconds")
     parser.add_argument("--objective", choices=OBJECTIVES, default="cost",
                         help="what to minimize (cost, time and distance are always reported)")
+    parser.add_argument("--balance", type=int, default=DEFAULT_BALANCE,
+                        help="for --objective balanced: 0 = lowest cost ... 100 = fastest")
     parser.add_argument("--default-unload-min", type=int, default=DEFAULT_UNLOAD_MIN,
                         help="minutes per stop when an order's service_min is blank")
     parser.add_argument("--safety-buffer-min", type=int, default=DEFAULT_SAFETY_BUFFER_MIN,
@@ -65,7 +68,7 @@ def main():
                        default_unload_min=args.default_unload_min,
                        safety_buffer_min=args.safety_buffer_min, traffic=traffic,
                        at_risk_worse_pct=args.at_risk_pct, maybe_lighter_pct=args.maybe_pct,
-                       objective=args.objective)
+                       objective=args.objective, balance=args.balance)
     except TravelMatrixError as exc:
         sys.exit(f"Travel times unavailable: {exc}")
     except ValueError as exc:  # a bad value in a CSV, e.g. include = "maybe" or priority = "low"
@@ -74,7 +77,14 @@ def main():
     if not result["ok"]:
         sys.exit(result["message"])
 
-    print(f"Objective: {OBJECTIVE_LABELS[result['objective']]}")
+    b = result["balanced"]
+    if b is None:
+        print(f"Objective: {OBJECTIVE_LABELS[result['objective']]}")
+    else:
+        print(f"Objective: balanced {b['slider']} (0 = lowest cost, 100 = fastest)")
+        print(f"  cost {b['cost_pct_above_best']:+.1f}% vs lowest cost ({rupiah(b['best_cost'])}), "
+              f"last van back {b['finish_pct_above_best']:+.1f}% vs fastest "
+              f"({b['best_finish_min']:.0f} min after the first shift start)")
     print(f"Safety buffer: arrive at least {args.safety_buffer_min} min before each window ends")
     t = result["traffic"]
     if not t["enabled"]:

@@ -3,9 +3,10 @@
 Run:  .venv/bin/python tests/check_objectives.py
 
 Whatever the objective, the report always shows real cost (Rp), time and
-distance. So far: "cost" (lowest cost, the default), "distance" (shortest
-total km, the same for every van) and "fastest" (the last van back as early as
-possible, then lowest cost).
+distance. Objectives: "cost" (lowest cost, the default), "distance" (shortest
+total km, the same for every van), "fastest" (the last van back as early as
+possible, then lowest cost) and "balanced" (a 0-100 slider between the two:
+a mix of % above the best cost and % above the best finish).
 """
 
 import subprocess
@@ -14,6 +15,7 @@ from pathlib import Path
 
 import pandas as pd
 
+import routeiq.solver as solver_module
 from routeiq.orders import load_orders
 from routeiq.solver import (DISTANCE_FINISH_PER_S, DISTANCE_POINTS_PER_KM, DISTANCE_WAIT_PER_S,
                             OBJECTIVES, hhmm_to_seconds, solve)
@@ -29,7 +31,7 @@ def used(result):
 
 
 # Check 1: cost is the default, and a wrong name is rejected.
-assert OBJECTIVES[:3] == ("cost", "distance", "fastest")
+assert OBJECTIVES == ("cost", "distance", "fastest", "balanced")
 cost = solve(orders, vehicles, time_limit_seconds=3)
 assert cost["objective"] == "cost" and cost["total_cost"] == 506_893, cost["total_cost"]
 try:
@@ -116,7 +118,80 @@ r = solve(orders[orders["order_id"] == "O05"], afternoon, time_limit_seconds=1, 
 assert used(r) == [("Van 1 (petrol)", ["O05"])], used(r)
 assert hhmm_to_seconds(r["last_return"]) < hhmm_to_seconds("10:00"), r["last_return"]
 
-# Check 10: the CLI takes --objective and says which one it used.
+# Check 10: balanced, on the same "no late windows" day. Slider 0 is the
+# lowest-cost plan, 100 the fastest plan, and the slider in between never
+# does worse on BOTH counts: moving right, cost goes up (or stays) and the
+# last van gets back earlier (or the same).
+sweep = {w: solve(early, vehicles, time_limit_seconds=3, objective="balanced", balance=w)
+         for w in (0, 10, 50, 100)}
+assert sweep[0]["total_cost"] == e_cost["total_cost"] and sweep[0]["last_return"] == e_cost["last_return"]
+assert sweep[100]["last_return"] == e_fast["last_return"] and sweep[100]["total_cost"] == e_fast["total_cost"]
+for a, b in [(0, 10), (10, 50), (50, 100)]:
+    assert sweep[b]["total_cost"] >= sweep[a]["total_cost"], (a, b)
+    assert sweep[b]["finish_min"] <= sweep[a]["finish_min"] + 0.5, (a, b)
+# Slider 10 finds a plan in between: a little dearer, a lot earlier.
+mid = sweep[10]["balanced"]
+assert 0 < mid["cost_pct_above_best"] < 4 and 0 < mid["finish_pct_above_best"] < 30, mid
+
+# Check 11: the % are measured against the right bests, and finish is a
+# DURATION from the first shift start (07:00), not a clock time.
+b = sweep[50]["balanced"]
+assert b["best_cost"] == e_cost["total_cost"] and abs(b["best_finish_min"] - e_fast["finish_min"]) < 0.01, b
+r50 = sweep[50]
+assert abs(b["cost_pct_above_best"] - 100 * (r50["total_cost"] - b["best_cost"]) / b["best_cost"]) < 0.01
+assert abs(b["finish_pct_above_best"] - 100 * (r50["finish_min"] - b["best_finish_min"]) / b["best_finish_min"]) < 0.01
+assert abs(r50["finish_min"] - (hhmm_to_seconds(r50["last_return"]) - hhmm_to_seconds("07:00")) / 60) < 1
+# At 50, 1% above the best cost weighs the same as 1% above the best finish:
+# points per second of finish = best cost (points) / best finish (seconds).
+ref = {"slider": 50, "best_cost_rp": 500_000, "best_finish_s": 5 * 3600}
+assert solver_module.balanced_points_per_s(ref) == round(500_000 * 100 / (5 * 3600))
+assert solver_module.balanced_points_per_s({**ref, "slider": 75}) == round(3 * 500_000 * 100 / (5 * 3600))
+assert solver_module.balanced_points_per_s({**ref, "slider": 0}) == 0
+for bad in (-1, 101, 50.5, "50"):
+    try:
+        solve(early, vehicles, objective="balanced", balance=bad)
+        raise AssertionError(f"should be rejected: {bad!r}")
+    except ValueError as exc:
+        assert "balance must be" in str(exc)
+
+# Check 12: reuse. Given earlier lowest-cost and fastest results, balanced
+# does not solve either again, and gives the same plan as working them out
+# itself. Count solve() calls and OSRM matrix fetches to prove it.
+calls = {"solve": [], "matrix": 0}
+real_solve, real_matrix = solver_module.solve, solver_module.get_travel_matrix
+
+
+def counting_solve(*args, **kw):
+    calls["solve"].append(kw.get("objective", "cost"))
+    return real_solve(*args, **kw)
+
+
+def counting_matrix(locations):
+    calls["matrix"] += 1
+    return real_matrix(locations)
+
+
+solver_module.solve, solver_module.get_travel_matrix = counting_solve, counting_matrix
+try:
+    reused = real_solve(early, vehicles, time_limit_seconds=3, objective="balanced", balance=10,
+                        references={"cost": e_cost, "fastest": e_fast})
+    assert calls == {"solve": [], "matrix": 1}, calls  # no extra solves, one OSRM call
+    calls["solve"], calls["matrix"] = [], 0
+    own = real_solve(early, vehicles, time_limit_seconds=3, objective="balanced", balance=10)
+    # Without references: one lowest-cost and one fastest solve, still one OSRM call.
+    assert sorted(calls["solve"]) == ["cost", "fastest"] and calls["matrix"] == 1, calls
+finally:
+    solver_module.solve, solver_module.get_travel_matrix = real_solve, real_matrix
+assert reused["balanced"]["reused"] == ["cost", "fastest"] and own["balanced"]["reused"] == []
+assert (reused["total_cost"], reused["last_return"]) == (own["total_cost"], own["last_return"])
+# A reference for the wrong objective is refused.
+try:
+    solve(early, vehicles, objective="balanced", references={"cost": e_fast, "fastest": e_fast})
+    raise AssertionError("should be rejected")
+except ValueError as exc:
+    assert "references['cost']" in str(exc)
+
+# Check 13: the CLI takes --objective and says which one it used.
 out = subprocess.run([sys.executable, "solve.py", "--no-traffic", "--time-limit", "2",
                       "--objective", "distance"],
                      cwd=ROOT, capture_output=True, text=True, check=True).stdout
@@ -124,8 +199,14 @@ assert out.splitlines()[0] == "Objective: shortest distance", out.splitlines()[0
 out = subprocess.run([sys.executable, "solve.py", "--no-traffic", "--time-limit", "2"],
                      cwd=ROOT, capture_output=True, text=True, check=True).stdout
 assert out.splitlines()[0] == "Objective: lowest cost", out.splitlines()[0]
+out = subprocess.run([sys.executable, "solve.py", "--no-traffic", "--time-limit", "2",
+                      "--objective", "balanced", "--balance", "30"],
+                     cwd=ROOT, capture_output=True, text=True, check=True).stdout
+assert out.splitlines()[0] == "Objective: balanced 30 (0 = lowest cost, 100 = fastest)", out.splitlines()[:2]
+assert "vs lowest cost (Rp 506.893)" in out.splitlines()[1] and "vs fastest" in out.splitlines()[1], out
 
 print(f"Objectives check OK: lowest cost {cost['total_km']:.1f} km Rp {cost['total_cost']:,}; "
       f"shortest distance {dist['total_km']:.1f} km Rp {dist['total_cost']:,}; "
       f"O11 alone: cost -> petrol van, distance -> EV; no late windows: fastest back "
-      f"{e_fast['last_return']} (Rp {e_fast['total_cost']:,}) vs {e_cost['last_return']} (Rp {e_cost['total_cost']:,})")
+      f"{e_fast['last_return']} (Rp {e_fast['total_cost']:,}) vs {e_cost['last_return']} (Rp {e_cost['total_cost']:,}); "
+      f"balanced 10 back {sweep[10]['last_return']} (Rp {sweep[10]['total_cost']:,}); references reused")
