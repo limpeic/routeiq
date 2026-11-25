@@ -40,7 +40,8 @@ for r in result["routes"]:
 # So doing both takes well over 2 hours. With no limit the van does both and
 # waits in between; with max 2 hours it can only do one.
 two = orders[orders["order_id"].isin(["O07", "O11"])]
-one_van = vehicles.iloc[[1]].copy()
+# A van that may leave late (hourly_flexible), so waiting is not what breaks the limit.
+one_van = vehicles.iloc[[1]].assign(pay_mode=None)
 
 unlimited = solve(two, one_van.assign(max_hours=None), time_limit_seconds=1)
 assert unlimited["skipped"] == [], unlimited["skipped"]

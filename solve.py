@@ -20,6 +20,14 @@ from routeiq.traffic import TrafficTable
 from routeiq.travel import TravelMatrixError
 
 
+# How each driver pay mode is shown in the van header.
+PAY_LABELS = {
+    "hourly_flexible": "paid hourly from departure",
+    "hourly_fixed": "paid hourly from shift start",
+    "daily": "paid per day",
+}
+
+
 def rupiah(amount):
     return "Rp " + f"{amount:,.0f}".replace(",", ".")
 
@@ -72,8 +80,9 @@ def main():
             print(f"{r['name']}: not used")
             continue
         limit = f" (max {r['max_hours']:g} h)" if r["max_hours"] else ""
+        pay = PAY_LABELS[r["pay_mode"]]
         print(f"{r['name']}  |  leaves {r['depart']}, ends {r['return']}{limit}  |  "
-              f"load {r['load']}/{r['capacity']}")
+              f"load {r['load']}/{r['capacity']}  |  {pay}")
         print("-" * 72)
         for n, s in enumerate(r["stops"], start=1):
             latest = f" (plan by {s['latest']})" if s["latest"] else ""

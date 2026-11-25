@@ -30,6 +30,7 @@ python3 -m venv .venv
 - Check separate start and end points: `.venv/bin/python tests/check_endpoints.py`
 - Check traffic factors: `.venv/bin/python tests/check_traffic.py`
 - Check stop details: `.venv/bin/python tests/check_details.py`
+- Check driver pay modes: `.venv/bin/python tests/check_pay.py`
 
 Planning defaults live in `routeiq/settings.py`. In `orders.csv`, `service_min` (unloading minutes) is optional: a blank cell uses `DEFAULT_UNLOAD_MIN` (10), or the `--default-unload-min` CLI flag. `tw_start` / `tw_end` are optional too: a blank side has no limit, so a fully blank window means any time within the van's working hours.
 
@@ -44,6 +45,8 @@ Traffic factors (`routeiq/traffic.py`, table in `data/traffic.csv`): OSRM drivin
 Because OR-Tools needs fixed travel times, the solver plans in rounds (max 4): guess leaving times, solve, re-time each route leg by leg with the real slot factors, repeat until every leg's factor matches. The kept round is the best re-timed plan (fewest broken rules, then fewest skips, then cost, then settled), not just the last. The output prints each round, the round used, and each leg's factor.
 
 Stop details: optional `contact_name`, `phone`, `items` and `notes` columns in `orders.csv` are ignored by the solver and printed under each stop (blanks left out). `customer` stays the stop's place name. Always read orders with `routeiq.orders.load_orders()`, which keeps text columns as text (a plain `pd.read_csv` drops a phone number's leading 0).
+
+Driver pay modes: optional `pay_mode` column in `vehicles.csv` (blank = `hourly_flexible`). `hourly_fixed` pins departure to shift start and pays from then to return. `daily` pins departure to shift start, adds `driver_cost_per_day` as a fixed cost when the van is used, and replaces the hourly span cost with a tie-breaker (`DAILY_FINISH_TIEBREAK_RP_PER_HOUR`, Rp 100, about Rp 108 after rounding to whole units per second) so it prefers finishing early. The tie-breaker is never included in reported costs. In the sample, Van 1 is hourly_flexible and Van 2 is daily (Rp 320.000).
 
 Run all checks after any change to the travel or solver code.
 
@@ -98,7 +101,7 @@ Always report cost, time and distance regardless of objective.
 - [x] 6. Separate start and end points: change sample data so vans start and end in different places, check routes
 - [x] 7. Traffic factors: explain options and recommend one first, wait for Lim's answer before coding
 - [x] 8. Customer name, phone, items and notes columns in orders.csv: ignored by the solver, shown in the output for each stop
-- [ ] 9. Driver pay mode per vehicle, three options:
+- [x] 9. Driver pay mode per vehicle, three options:
    - "hourly_flexible" (current behaviour): paid from departure to return; the solver can delay departure.
    - "hourly_fixed": paid from shift start to return; the van leaves at shift start.
    - "daily": a fixed cost when the van is used; the van leaves at shift start, plus a small tie-breaker cost on finish time so it prefers finishing early.

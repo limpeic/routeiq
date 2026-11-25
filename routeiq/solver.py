@@ -9,7 +9,8 @@ from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from routeiq.links import google_maps_link, waze_link
 from routeiq.orders import stop_details
-from routeiq.settings import DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN
+from routeiq.settings import (DAILY_FINISH_TIEBREAK_RP_PER_HOUR, DEFAULT_SAFETY_BUFFER_MIN,
+                              DEFAULT_UNLOAD_MIN)
 from routeiq.traffic import area_of, normalise_area
 from routeiq.travel import get_travel_matrix
 
@@ -96,6 +97,32 @@ def max_work_seconds(vehicle):
     return int(float(value) * 3600)
 
 
+PAY_MODES = ("hourly_flexible", "hourly_fixed", "daily")
+
+
+def pay_mode(vehicle):
+    """The van's driver pay mode. Blank or missing means "hourly_flexible".
+
+    - hourly_flexible: paid from departure to return; the van may leave late.
+    - hourly_fixed: paid from shift start to return; the van leaves at shift start.
+    - daily: a flat day rate (driver_cost_per_day) when the van is used; the
+      van leaves at shift start and prefers finishing early.
+    """
+    value = vehicle.get("pay_mode")
+    mode = "hourly_flexible" if pd.isna(value) or not str(value).strip() else str(value).strip().lower()
+    if mode not in PAY_MODES:
+        raise ValueError(f"Vehicle {vehicle['vehicle_id']}: pay_mode '{value}' must be one of "
+                         f"{', '.join(PAY_MODES)} (or blank)")
+    if mode == "daily" and pd.isna(vehicle.get("driver_cost_per_day")):
+        raise ValueError(f"Vehicle {vehicle['vehicle_id']}: pay_mode daily needs driver_cost_per_day")
+    return mode
+
+
+def leaves_at_shift_start(vehicle):
+    """True if the van must leave exactly at shift start (hourly_fixed, daily)."""
+    return pay_mode(vehicle) != "hourly_flexible"
+
+
 def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends, buffer_s):
     """Guess why the solver skipped an order. Returns (reason, detail).
 
@@ -119,9 +146,13 @@ def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends
         earliest_arrival = shift_start + time_m[starts[v_id]][node]
         serve_at = max(earliest_arrival, tw_start)
         back_at = serve_at + service[node] + time_m[node][ends[v_id]]
-        # The van can leave late enough to skip any waiting, so the shortest
-        # possible working time is just there + unload + back.
-        round_trip = time_m[starts[v_id]][node] + service[node] + time_m[node][ends[v_id]]
+        # A flexible van can leave late enough to skip any waiting, so its
+        # shortest working time is there + unload + back. A van that must
+        # leave at shift start also counts any wait for the window to open.
+        if leaves_at_shift_start(v):
+            round_trip = back_at - shift_start
+        else:
+            round_trip = time_m[starts[v_id]][node] + service[node] + time_m[node][ends[v_id]]
         max_work = max_work_seconds(v)
         if qty > int(v["capacity"]):
             fails.append("capacity")
@@ -146,7 +177,7 @@ def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends
     if all(f in ("time window", "shift") for f in others):
         return "shift", "a van could reach it in time, but not reach its end point before its shift ends"
     if all(f in ("time window", "shift", "max hours") for f in others):
-        return "max hours", "the round trip alone is longer than the driver's max working hours"
+        return "max hours", "even on its own, this order takes longer than the driver's max working hours"
 
     # Some van could deliver it on its own, so other orders crowded it out.
     room = max(r["capacity"] - r["load"] for r in routes)
@@ -167,6 +198,8 @@ def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends
         r = routes[v_id]
         if r["used"]:
             leave_by = min(hhmm_to_seconds(r["depart"]), tw_end - there)
+            if leaves_at_shift_start(v):
+                leave_by = hhmm_to_seconds(v["shift_start"])
             home_from = max(hhmm_to_seconds(r["return"]), tw_start + service[node] + back)
             span = max(span, home_from - leave_by)
         out_of_hours.append(max_work is not None and span > max_work)
@@ -255,7 +288,10 @@ def _route_once(travel, dist_m, demands, service, windows, vehicles, starts, end
     # Each van must leave and return within its shift.
     for v_id, v in enumerate(vehicles):
         shift = (hhmm_to_seconds(v["shift_start"]), hhmm_to_seconds(v["shift_end"]))
-        time_dim.CumulVar(routing.Start(v_id)).SetRange(*shift)
+        if leaves_at_shift_start(v):
+            time_dim.CumulVar(routing.Start(v_id)).SetValue(shift[0])
+        else:
+            time_dim.CumulVar(routing.Start(v_id)).SetRange(*shift)
         time_dim.CumulVar(routing.End(v_id)).SetRange(*shift)
         # Driver max working hours: cap the span (return time minus departure
         # time). The van can still work anywhere inside its shift, just not
@@ -281,13 +317,24 @@ def _route_once(travel, dist_m, demands, service, windows, vehicles, starts, end
 
         routing.SetArcCostEvaluatorOfVehicle(routing.RegisterTransitCallback(km_cost), v_id)
 
-        # Driver cost: charged for every second between leaving and returning
-        # (the "span"), because drivers are paid while waiting too.
-        per_second = round(float(v["driver_cost_per_hour"]) * COST_SCALE / 3600)
-        time_dim.SetSpanCostCoefficientForVehicle(per_second, v_id)
+        # Driver cost, by pay mode. The "span" is return time minus departure.
+        # - hourly (both kinds): every second of the span is paid, waiting
+        #   included. For hourly_fixed the departure is pinned to shift start
+        #   (above), so the span runs from shift start.
+        # - daily: the day rate is a fixed cost (below), and the span only gets
+        #   a tiny tie-breaker so the solver still prefers finishing early.
+        if pay_mode(v) == "daily":
+            per_hour = DAILY_FINISH_TIEBREAK_RP_PER_HOUR
+        else:
+            per_hour = float(v["driver_cost_per_hour"])
+        time_dim.SetSpanCostCoefficientForVehicle(max(1, round(per_hour * COST_SCALE / 3600)), v_id)
 
-        # Fixed cost, only charged if the van is actually used.
-        routing.SetFixedCostOfVehicle(int(v["fixed_cost"]) * COST_SCALE, v_id)
+        # Fixed cost, only charged if the van is actually used. A daily
+        # driver's day rate counts here too: paid only if the van goes out.
+        fixed = float(v["fixed_cost"])
+        if pay_mode(v) == "daily":
+            fixed += float(v["driver_cost_per_day"])
+        routing.SetFixedCostOfVehicle(round(fixed * COST_SCALE), v_id)
 
     # ---- Solve -----------------------------------------------------------
     # First build a quick reasonable plan, then improve it with guided local
@@ -530,6 +577,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             "load": load,
             "capacity": int(v["capacity"]),
             "max_hours": (max_work_seconds(v) / 3600) if max_work_seconds(v) else None,
+            "pay_mode": pay_mode(v),
             "km": sum(leg["km"] for leg in r["legs"]),
             "drive_min": sum(leg["drive_s"] for leg in r["legs"]) / 60,
             "shift_min": (r["finish"] - r["depart"]) / 60,
@@ -584,5 +632,10 @@ def _route_cost(timed_route, v):
     if not timed_route["used"]:
         return 0.0
     km = sum(leg["km"] for leg in timed_route["legs"])
-    hours = (timed_route["finish"] - timed_route["depart"]) / 3600
-    return km * float(v["cost_per_km"]) + hours * float(v["driver_cost_per_hour"]) + float(v["fixed_cost"])
+    if pay_mode(v) == "daily":
+        driver = float(v["driver_cost_per_day"])  # the tie-breaker is not a real cost
+    else:
+        # hourly_fixed vans depart at shift start, so this covers shift start to return.
+        hours = (timed_route["finish"] - timed_route["depart"]) / 3600
+        driver = hours * float(v["driver_cost_per_hour"])
+    return km * float(v["cost_per_km"]) + driver + float(v["fixed_cost"])
