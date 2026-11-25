@@ -9,8 +9,8 @@ from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from routeiq.links import google_maps_link, waze_link
 from routeiq.orders import stop_details
-from routeiq.settings import (DAILY_FINISH_TIEBREAK_RP_PER_HOUR, DEFAULT_SAFETY_BUFFER_MIN,
-                              DEFAULT_UNLOAD_MIN)
+from routeiq.settings import (DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
+                              FINISH_TIEBREAK_RP_PER_HOUR, WAITING_COST_RP_PER_HOUR)
 from routeiq.traffic import area_of, normalise_area
 from routeiq.travel import get_travel_matrix
 
@@ -19,6 +19,12 @@ from routeiq.travel import get_travel_matrix
 # hundredths of a rupiah. The report at the end is computed in plain rupiah.
 COST_SCALE = 100
 DAY_SECONDS = 24 * 3600
+
+# The internal steering costs (settings.py) per second, in solver units. The
+# solver needs whole numbers, so Rp 3.000/h becomes 83 (really Rp 2.988/h)
+# and Rp 100/h becomes 3 (really Rp 108/h).
+WAIT_COST_PER_S = max(1, round(WAITING_COST_RP_PER_HOUR * COST_SCALE / 3600))
+FINISH_COST_PER_S = max(1, round(FINISH_TIEBREAK_RP_PER_HOUR * COST_SCALE / 3600))
 
 # Cost the solver "pays" for skipping an order, in rupiah. It is far above the
 # cost of any realistic route, so orders are only skipped when they truly cannot
@@ -106,7 +112,7 @@ def pay_mode(vehicle):
     - hourly_flexible: paid from departure to return; the van may leave late.
     - hourly_fixed: paid from shift start to return; the van leaves at shift start.
     - daily: a flat day rate (driver_cost_per_day) when the van is used; the
-      van leaves at shift start and prefers finishing early.
+      van may leave late, like hourly_flexible.
     """
     value = vehicle.get("pay_mode")
     mode = "hourly_flexible" if pd.isna(value) or not str(value).strip() else str(value).strip().lower()
@@ -119,8 +125,8 @@ def pay_mode(vehicle):
 
 
 def leaves_at_shift_start(vehicle):
-    """True if the van must leave exactly at shift start (hourly_fixed, daily)."""
-    return pay_mode(vehicle) != "hourly_flexible"
+    """True if the van must leave exactly at shift start (hourly_fixed only)."""
+    return pay_mode(vehicle) == "hourly_fixed"
 
 
 def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends, buffer_s):
@@ -306,6 +312,7 @@ def _route_once(travel, dist_m, demands, service, windows, vehicles, starts, end
 
     # ---- Cost (lowest-cost objective) ------------------------------------
     for v_id, v in enumerate(vehicles):
+        shift_start_s = hhmm_to_seconds(v["shift_start"])
         # Per-km cost on every road segment. Each van gets its own callback
         # because an EV costs less per km than a petrol van.
         cost_per_km = int(v["cost_per_km"])
@@ -321,13 +328,17 @@ def _route_once(travel, dist_m, demands, service, windows, vehicles, starts, end
         # - hourly (both kinds): every second of the span is paid, waiting
         #   included. For hourly_fixed the departure is pinned to shift start
         #   (above), so the span runs from shift start.
-        # - daily: the day rate is a fixed cost (below), and the span only gets
-        #   a tiny tie-breaker so the solver still prefers finishing early.
-        if pay_mode(v) == "daily":
-            per_hour = DAILY_FINISH_TIEBREAK_RP_PER_HOUR
-        else:
-            per_hour = float(v["driver_cost_per_hour"])
-        time_dim.SetSpanCostCoefficientForVehicle(max(1, round(per_hour * COST_SCALE / 3600)), v_id)
+        # - daily: the day rate is a fixed cost (below), so no span cost.
+        if pay_mode(v) != "daily":
+            time_dim.SetSpanCostCoefficientForVehicle(
+                round(float(v["driver_cost_per_hour"]) * COST_SCALE / 3600), v_id)
+
+        # Internal steering costs (see settings.py), never reported:
+        # waiting ("slack" on the time dimension is waiting time) ...
+        time_dim.SetSlackCostCoefficientForVehicle(WAIT_COST_PER_S, v_id)
+        # ... and finishing late: a soft upper bound at shift start costs
+        # this much per second of finish time after shift start.
+        time_dim.SetCumulVarSoftUpperBound(routing.End(v_id), shift_start_s, FINISH_COST_PER_S)
 
         # Fixed cost, only charged if the van is actually used. A daily
         # driver's day rate counts here too: paid only if the van goes out.
@@ -387,7 +398,8 @@ def _retime(plan, vehicles, orders, windows, service, time_m, dist_m, first_orde
                 else:
                     begin = t = arrive
                 legs.append({"from": i, "to": j, "factor": factor, "drive_s": drive,
-                             "km": dist_m[i][j] / 1000, "arrival": begin})
+                             "km": dist_m[i][j] / 1000, "arrival": begin,
+                             "wait_s": begin - arrive})
                 leave_at[j] = t
 
         finish = t if used else depart
@@ -559,6 +571,10 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                 "unload_min": service[j] // 60,
                 "drive_min": leg["drive_s"] / 60,
                 "traffic_factor": leg["factor"],
+                # Minutes waiting for the window to open (0 if none). "arrival"
+                # above is when unloading starts, i.e. after any wait.
+                "wait_min": leg["wait_s"] / 60,
+                "arrived": seconds_to_hhmm(leg["arrival"] - leg["wait_s"]),
                 "google_maps": google_maps_link(lat, lng),
                 "waze": waze_link(lat, lng),
                 # contact_name, phone, items, notes: for the driver only.
@@ -639,3 +655,16 @@ def _route_cost(timed_route, v):
         hours = (timed_route["finish"] - timed_route["depart"]) / 3600
         driver = hours * float(v["driver_cost_per_hour"])
     return km * float(v["cost_per_km"]) + driver + float(v["fixed_cost"])
+
+
+def steering_cost_rp(route, vehicle):
+    """The internal waiting and finish-early costs of one reported route, in Rp.
+
+    Never part of reported costs. Tests use it to check that the solver's
+    objective = reported cost + this, so nothing else is hiding in there.
+    """
+    if not route["used"]:
+        return 0.0
+    finish_s = hhmm_to_seconds(route["return"]) - hhmm_to_seconds(vehicle["shift_start"])
+    wait_s = sum(s["wait_min"] for s in route["stops"]) * 60
+    return (finish_s * FINISH_COST_PER_S + wait_s * WAIT_COST_PER_S) / COST_SCALE

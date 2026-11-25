@@ -90,6 +90,9 @@ def main():
                   f"{s['quantity']:>2} boxes, {s['unload_min']} min stop")
             print(f"    drive {s['drive_min']:.0f} min (traffic x{s['traffic_factor']:.2f}), "
                   f"area {s['area']}")
+            if s["wait_min"] >= 1:
+                print(f"    arrives {s['arrived']}, wait {s['wait_min']:.0f} min "
+                      f"(window opens {s['arrival']})")
             contact = "  ".join(x for x in (s["contact_name"], s["phone"]) if x)
             if contact:
                 print(f"    contact: {contact}")

@@ -14,9 +14,17 @@ DEFAULT_UNLOAD_MIN = 10
 # tw_end have no deadline, so the buffer doesn't apply to them.
 DEFAULT_SAFETY_BUFFER_MIN = 15
 
-# Driver pay mode "daily": the driver earns the same whatever time the van gets
-# back, so pay alone gives the solver no reason to finish early. This small
-# cost per hour of working time breaks the tie in favour of finishing early.
-# It is kept far below any real cost so it never changes a real trade-off, and
-# it is never included in reported costs (internal to the solver).
-DAILY_FINISH_TIEBREAK_RP_PER_HOUR = 100
+# Two small internal costs that steer the solver. They are never included in
+# reported costs, and they are kept well below real costs (km and driver pay)
+# so they only decide between plans that cost about the same.
+#
+# Waiting: every hour a van spends waiting for a window to open. Makes the
+# solver reorder stops or leave later instead of idling. Rp 3.000 per hour is
+# about 1.2 km in a petrol van (Rp 2.500/km), 3.3 km in the EV (Rp 900/km),
+# or 4.5 minutes of an hourly driver (Rp 40.000/h).
+WAITING_COST_RP_PER_HOUR = 3000
+
+# Finish early: every hour between shift start and reaching the end point.
+# A tie-breaker only, 30 times smaller than the waiting cost: given two plans
+# that are otherwise equal, prefer the one that finishes earlier.
+FINISH_TIEBREAK_RP_PER_HOUR = 100

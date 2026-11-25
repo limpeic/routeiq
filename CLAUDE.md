@@ -46,7 +46,9 @@ Because OR-Tools needs fixed travel times, the solver plans in rounds (max 4): g
 
 Stop details: optional `contact_name`, `phone`, `items` and `notes` columns in `orders.csv` are ignored by the solver and printed under each stop (blanks left out). `customer` stays the stop's place name. Always read orders with `routeiq.orders.load_orders()`, which keeps text columns as text (a plain `pd.read_csv` drops a phone number's leading 0).
 
-Driver pay modes: optional `pay_mode` column in `vehicles.csv` (blank = `hourly_flexible`). `hourly_fixed` pins departure to shift start and pays from then to return. `daily` pins departure to shift start, adds `driver_cost_per_day` as a fixed cost when the van is used, and replaces the hourly span cost with a tie-breaker (`DAILY_FINISH_TIEBREAK_RP_PER_HOUR`, Rp 100, about Rp 108 after rounding to whole units per second) so it prefers finishing early. The tie-breaker is never included in reported costs. In the sample, Van 1 is hourly_flexible and Van 2 is daily (Rp 320.000).
+Driver pay modes: optional `pay_mode` column in `vehicles.csv` (blank = `hourly_flexible`). `hourly_flexible` and `daily` may leave any time after shift start; `hourly_fixed` pins departure to shift start and pays from then to return. `daily` adds `driver_cost_per_day` as a fixed cost when the van is used, with no hourly span cost. In the sample, Van 1 is hourly_flexible and Van 2 is daily (Rp 320.000).
+
+Internal steering costs (all pay modes, never in reported costs; `settings.py`): `WAITING_COST_RP_PER_HOUR` (Rp 3.000/h of waiting for a window, OR-Tools slack cost) and `FINISH_TIEBREAK_RP_PER_HOUR` (Rp 100/h of finish time after shift start, a soft upper bound on the end time). Both are kept far below km and driver costs so they only decide between near-equal plans. Tests check that solver objective = reported cost + `steering_cost_rp()`. When a van arrives before a window opens, the stop shows the wait.
 
 Run all checks after any change to the travel or solver code.
 
@@ -104,7 +106,8 @@ Always report cost, time and distance regardless of objective.
 - [x] 9. Driver pay mode per vehicle, three options:
    - "hourly_flexible" (current behaviour): paid from departure to return; the solver can delay departure.
    - "hourly_fixed": paid from shift start to return; the van leaves at shift start.
-   - "daily": a fixed cost when the van is used; the van leaves at shift start, plus a small tie-breaker cost on finish time so it prefers finishing early.
+   - "daily": a fixed cost when the van is used; the van may leave any time after shift start.
+   - (Revised: all modes get small internal costs for waiting and for finishing late.)
 
 - [ ] 10. Optional "include" column in orders.csv: blank or yes = include, no = leave out of today's plan. Excluded orders are listed separately in the output as "Not planned today", not as skipped.
 - [ ] 11. Optional "priority" column in orders.csv: blank or "must" = current huge drop penalty, "flexible" = a smaller penalty that is still far above any route cost, so flexible orders are only dropped before must orders when something has to be dropped. Skipped flexible orders should say so in the output. Add a test where the vans are too full and a flexible order gets dropped instead of a must order.
