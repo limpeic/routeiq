@@ -105,6 +105,10 @@ Always report cost, time and distance regardless of objective.
 
 - [ ] 10. Optional "include" column in orders.csv: blank or yes = include, no = leave out of today's plan. Excluded orders are listed separately in the output as "Not planned today", not as skipped.
 - [ ] 11. Optional "priority" column in orders.csv: blank or "must" = current huge drop penalty, "flexible" = a smaller penalty that is still far above any route cost, so flexible orders are only dropped before must orders when something has to be dropped. Skipped flexible orders should say so in the output. Add a test where the vans are too full and a flexible order gets dropped instead of a must order.
+- [ ] 12. Delivery confidence labels:
+   - (a) At risk: after planning, re-time the final plan with traffic factors 25% worse. Flag any stop that would then miss its window as "AT RISK", with how late it would be. Don't change the plan, only flag.
+   - (b) Maybe: for each skipped order, check whether it would fit with traffic factors 25% lighter. If yes, label it "MAYBE (possible if traffic is light)" instead of plain skipped.
+   - Both percentages are settings. Add a test for each label.
 
 ## Courier feature (later, build step 6)
 
