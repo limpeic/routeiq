@@ -8,7 +8,7 @@ import pandas as pd
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from routeiq.links import google_maps_link, waze_link
-from routeiq.orders import included, stop_details
+from routeiq.orders import included, priority, stop_details
 from routeiq.settings import (DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
                               FINISH_TIEBREAK_RP_PER_HOUR, WAITING_COST_RP_PER_HOUR)
 from routeiq.traffic import area_of, normalise_area
@@ -26,10 +26,29 @@ DAY_SECONDS = 24 * 3600
 WAIT_COST_PER_S = max(1, round(WAITING_COST_RP_PER_HOUR * COST_SCALE / 3600))
 FINISH_COST_PER_S = max(1, round(FINISH_TIEBREAK_RP_PER_HOUR * COST_SCALE / 3600))
 
-# Cost the solver "pays" for skipping an order, in rupiah. It is far above the
-# cost of any realistic route, so orders are only skipped when they truly cannot
-# fit. (In build step 6 this becomes the courier fee per order.)
+# Cost the solver "pays" for skipping an order, in rupiah. Internal only: never
+# shown to drivers or owners. (In build step 6 courier orders get their
+# courier fee instead.)
+#
+# Must orders (priority blank or "must"): far above the cost of any realistic
+# route, so they are only skipped when they truly cannot fit.
 DROP_PENALTY_RP = 10_000_000
+# Flexible orders: smaller, but still about 4 times the whole sample day
+# (both vans, about Rp 507.000), so a flexible order is never dropped just to
+# save route cost, only when something has to go.
+FLEXIBLE_DROP_PENALTY_RP = 2_000_000
+
+
+def drop_penalties(orders):
+    """Rupiah penalty for skipping each order, by its priority.
+
+    So that dropping ANY number of flexible orders always beats dropping one
+    must order, the must penalty is raised above all flexible penalties
+    together when there are many flexible orders (never below DROP_PENALTY_RP).
+    """
+    levels = [priority(o) for o in orders]
+    must = max(DROP_PENALTY_RP, (levels.count("flexible") + 1) * FLEXIBLE_DROP_PENALTY_RP)
+    return [must if p == "must" else FLEXIBLE_DROP_PENALTY_RP for p in levels]
 
 
 def hhmm_to_seconds(text):
@@ -224,11 +243,12 @@ def unload_minutes(order, default_min):
     return default_min if pd.isna(value) else int(value)
 
 
-def _route_once(travel, dist_m, demands, service, windows, vehicles, starts, ends,
+def _route_once(travel, dist_m, demands, service, windows, penalties, vehicles, starts, ends,
                 first_order_node, time_limit_seconds):
     """Build and solve one OR-Tools model with a fixed travel-time table.
 
     travel[i][j]: seconds to drive from node i to node j (traffic included).
+    penalties[k]: rupiah the solver "pays" for skipping order k.
     Returns None if no plan exists, otherwise a dict with each van's node
     sequence (start, stops..., end), its departure time, and the objective.
     """
@@ -285,11 +305,12 @@ def _route_once(travel, dist_m, demands, service, windows, vehicles, starts, end
         index = manager.NodeToIndex(first_order_node + k)
         time_dim.CumulVar(index).SetRange(tw_start, tw_end)
 
-    # Let the solver skip an order if it has to, at a (high) price.
+    # Let the solver skip an order if it has to, at a (high) price. Flexible
+    # orders have a lower price, so they are the first to go.
     # A disjunction is a group of nodes of which at most one is visited; with a
     # single node in the group it simply means "visit it, or pay the penalty".
-    for k in range(len(windows)):
-        routing.AddDisjunction([manager.NodeToIndex(first_order_node + k)], DROP_PENALTY_RP * COST_SCALE)
+    for k, penalty in enumerate(penalties):
+        routing.AddDisjunction([manager.NodeToIndex(first_order_node + k)], penalty * COST_SCALE)
 
     # Each van must leave and return within its shift.
     for v_id, v in enumerate(vehicles):
@@ -514,6 +535,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     starts = list(range(num_vehicles))
     ends = list(range(num_vehicles, 2 * num_vehicles))
     windows = [planning_window(o, buffer_s) for o in orders]
+    penalties = drop_penalties(orders)
     n = len(locations)
 
     # ---- 2. Travel times and distances (one OSRM call) --------------------
@@ -530,7 +552,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         # Each leg's factor comes from when we think the van leaves its start.
         planned_f = [[leg_factor(i, j, leave_guess.get(i, 0)) for j in range(n)] for i in range(n)]
         travel = [[round(time_m[i][j] * planned_f[i][j]) for j in range(n)] for i in range(n)]
-        plan = _route_once(travel, dist_m, demands, service, windows, vehicles, starts, ends,
+        plan = _route_once(travel, dist_m, demands, service, windows, penalties, vehicles, starts, ends,
                            first_order_node, time_limit_seconds)
         if plan is None:
             break  # no plan this round, so no real times to improve the guess with
@@ -622,6 +644,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             "customer": o["customer"],
             "quantity": int(o["quantity"]),
             "window": windows[k][2],
+            "priority": priority(o),
             "reason": reason,
             "detail": detail,
         })

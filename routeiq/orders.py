@@ -8,7 +8,7 @@ silently dropping the leading 0. Text columns are read as text here.
 import pandas as pd
 
 # Columns that are always text, even if they look like numbers.
-TEXT_COLUMNS = ["order_id", "customer", "area", "include", "contact_name", "phone", "items", "notes"]
+TEXT_COLUMNS = ["order_id", "customer", "area", "include", "priority", "contact_name", "phone", "items", "notes"]
 
 # Shown to the driver for each stop; the solver never looks at these.
 DETAIL_COLUMNS = ["contact_name", "phone", "items", "notes"]
@@ -46,3 +46,22 @@ def included(order):
     if text in ("yes", "no"):
         return text == "yes"
     raise ValueError(f"Order {order.get('order_id')}: include must be yes, no or blank, not {value!r}")
+
+
+PRIORITIES = ("must", "flexible")
+
+
+def priority(order):
+    """How important is delivering this order today? Reads the optional "priority" column.
+
+    Blank (or no column) or "must" means must; "flexible" means it may be
+    dropped first if the vans can't fit everything. Capitals and spaces don't
+    matter; anything else is an error.
+    """
+    value = order.get("priority")
+    if pd.isna(value) or str(value).strip() == "":
+        return "must"
+    text = str(value).strip().lower()
+    if text in PRIORITIES:
+        return text
+    raise ValueError(f"Order {order.get('order_id')}: priority must be must, flexible or blank, not {value!r}")
