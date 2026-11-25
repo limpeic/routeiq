@@ -49,7 +49,8 @@ def main():
         if not r["used"]:
             print(f"{r['name']}: not used")
             continue
-        print(f"{r['name']}  |  leaves {r['depart']}, back {r['return']}  |  "
+        limit = f" (max {r['max_hours']:g} h)" if r["max_hours"] else ""
+        print(f"{r['name']}  |  leaves {r['depart']}, back {r['return']}{limit}  |  "
               f"load {r['load']}/{r['capacity']}")
         print("-" * 72)
         for n, s in enumerate(r["stops"], start=1):

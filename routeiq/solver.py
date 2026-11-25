@@ -79,6 +79,21 @@ def planning_window(order, buffer_s):
     return start, end, label
 
 
+def max_work_seconds(vehicle):
+    """A van's max_hours as seconds, or None if blank or the column is missing.
+
+    Working time = leaving the start point to arriving at the end point,
+    waiting and unloading included (the same time the driver is paid for).
+    max_hours can be a decimal, e.g. 7.5.
+    """
+    value = vehicle.get("max_hours")
+    if pd.isna(value):
+        return None
+    if float(value) <= 0:
+        raise ValueError(f"Vehicle {vehicle['vehicle_id']}: max_hours must be more than 0")
+    return int(float(value) * 3600)
+
+
 def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends, buffer_s):
     """Guess why the solver skipped an order. Returns (reason, detail).
 
@@ -87,6 +102,7 @@ def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends
       1. Is it too big for the van?             -> "capacity"
       2. Can the van get there before the window closes?  -> "time window"
       3. Can the van serve it and get back before the shift ends? -> "shift"
+      4. Is the round trip longer than the driver's max hours?   -> "max hours"
     If some van could do it alone, the order was squeezed out by the others.
     """
     qty = int(order["quantity"])
@@ -101,12 +117,18 @@ def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends
         earliest_arrival = shift_start + time_m[starts[v_id]][node]
         serve_at = max(earliest_arrival, tw_start)
         back_at = serve_at + service[node] + time_m[node][ends[v_id]]
+        # The van can leave late enough to skip any waiting, so the shortest
+        # possible working time is just there + unload + back.
+        round_trip = time_m[starts[v_id]][node] + service[node] + time_m[node][ends[v_id]]
+        max_work = max_work_seconds(v)
         if qty > int(v["capacity"]):
             fails.append("capacity")
         elif earliest_arrival > tw_end:
             fails.append("time window")
         elif back_at > shift_end:
             fails.append("shift")
+        elif max_work is not None and round_trip > max_work:
+            fails.append("max hours")
         else:
             fails.append(None)  # this van could do it alone
 
@@ -121,11 +143,33 @@ def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends
                                f"(window {window_label})")
     if all(f in ("time window", "shift") for f in others):
         return "shift", "a van could reach it in time, but not get back before its shift ends"
+    if all(f in ("time window", "shift", "max hours") for f in others):
+        return "max hours", "the round trip alone is longer than the driver's max working hours"
 
     # Some van could deliver it on its own, so other orders crowded it out.
     room = max(r["capacity"] - r["load"] for r in routes)
     if qty > room:
         return "capacity", f"{qty} boxes, but the most space left in any van is {room}"
+    # Did the max hours limit block every van that could have taken it?
+    # Estimate how long the van's day would stretch with this order added:
+    # it must leave early enough to meet the order's deadline (or its current
+    # first stop), and gets back no sooner than its current return or the
+    # order's earliest finish. Shortest possible case: there + unload + back.
+    out_of_hours = []
+    for v_id, v in enumerate(vehicles):
+        if fails[v_id] is not None:
+            continue
+        max_work = max_work_seconds(v)
+        there, back = time_m[starts[v_id]][node], time_m[node][ends[v_id]]
+        span = there + service[node] + back
+        r = routes[v_id]
+        if r["used"]:
+            leave_by = min(hhmm_to_seconds(r["depart"]), tw_end - there)
+            home_from = max(hhmm_to_seconds(r["return"]), tw_start + service[node] + back)
+            span = max(span, home_from - leave_by)
+        out_of_hours.append(max_work is not None and span > max_work)
+    if out_of_hours and all(out_of_hours):
+        return "max hours", "fits on its own, but adding it would push the driver past max working hours"
     return "time window", "fits on its own, but the vans' schedules are full with other orders"
 
 
@@ -224,6 +268,12 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         shift = (hhmm_to_seconds(v["shift_start"]), hhmm_to_seconds(v["shift_end"]))
         time_dim.CumulVar(routing.Start(v_id)).SetRange(*shift)
         time_dim.CumulVar(routing.End(v_id)).SetRange(*shift)
+        # Driver max working hours: cap the span (return time minus departure
+        # time). The van can still work anywhere inside its shift, just not
+        # for longer than this in total.
+        max_work = max_work_seconds(v)
+        if max_work is not None:
+            time_dim.SetSpanUpperBoundForVehicle(max_work, v_id)
         # After solving, push departure as late as possible and return as early
         # as possible, so the reported times don't include pointless waiting.
         routing.AddVariableMaximizedByFinalizer(time_dim.CumulVar(routing.Start(v_id)))
@@ -308,6 +358,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             "stops": stops,
             "load": load,
             "capacity": int(v["capacity"]),
+            "max_hours": (max_work_seconds(v) / 3600) if max_work_seconds(v) else None,
             "km": km if used else 0.0,
             "drive_min": drive_s / 60 if used else 0.0,
             "shift_min": shift_s / 60,
