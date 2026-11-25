@@ -84,6 +84,7 @@ Always report cost, time and distance regardless of objective.
 - [ ] 6. Separate start and end points: change sample data so vans start and end in different places, check routes
 - [ ] 7. Traffic factors: explain options and recommend one first, wait for Lim's answer before coding
 - [ ] 8. Customer name, phone, items and notes columns in orders.csv: ignored by the solver, shown in the output for each stop
+- [ ] 9. Driver pay setting per vehicle: "per hour" (current behaviour) or "per day". With per day pay, the driver cost becomes a fixed cost when the van is used, and the solver should prefer leaving early and finishing early (use a small tie-breaker cost on finish time), instead of delaying departure.
 
 ## Deferred (do not build yet)
 
