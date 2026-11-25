@@ -6,7 +6,7 @@ Adds three deliberately impossible orders to the sample data:
   X1: 50 boxes, but the biggest van holds 40            -> capacity
   X2: window 06:00-06:30, but shifts start at 07:00     -> time window
   X3: Kelapa Gading at 16:50-17:00; a van can get there,
-      but not back to Blok M by 17:00                   -> shift
+      but not unload and reach an end point by 17:00    -> shift
 """
 
 from pathlib import Path

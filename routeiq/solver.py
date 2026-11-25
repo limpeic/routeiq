@@ -142,7 +142,7 @@ def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends
         return "time window", (f"no van can arrive by {seconds_to_hhmm(tw_end)}{note} "
                                f"(window {window_label})")
     if all(f in ("time window", "shift") for f in others):
-        return "shift", "a van could reach it in time, but not get back before its shift ends"
+        return "shift", "a van could reach it in time, but not reach its end point before its shift ends"
     if all(f in ("time window", "shift", "max hours") for f in others):
         return "max hours", "the round trip alone is longer than the driver's max working hours"
 
@@ -234,9 +234,16 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
 
     # ---- 4. Time ---------------------------------------------------------
     # Time to go from i to j = service time at i + driving time i -> j.
+    # One exception: a van's own start -> end hop counts as 0. OR-Tools models
+    # an unused van as "start, then straight to end". With separate start and
+    # end points that drive could break the van's shift or max hours, making
+    # the whole plan infeasible, though an unused van doesn't drive at all.
+    # A used van never takes this hop (it always goes via a stop).
     def time_callback(from_index, to_index):
         i = manager.IndexToNode(from_index)
         j = manager.IndexToNode(to_index)
+        if i in starts and j == ends[starts.index(i)]:
+            return 0
         return service[i] + time_m[i][j]
 
     time_cb = routing.RegisterTransitCallback(time_callback)
