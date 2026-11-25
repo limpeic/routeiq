@@ -17,7 +17,7 @@ from pathlib import Path
 import pandas as pd
 
 from routeiq.orders import load_orders, priority
-from routeiq.solver import drop_penalties, flexible_penalty_rp, solve
+from routeiq.solver import COST_SCALE, drop_penalties, flexible_penalty, solve
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -61,12 +61,12 @@ pen = drop_penalties(many, 1000)
 assert pen[-1] > sum(pen[:-1]) + 1000, pen
 sample = solve(orders.assign(priority=["flexible"] * 3 + [""] * (len(orders) - 3)), vehicles,
                time_limit_seconds=2)
-inner = sample["internal"]
-assert inner["day_cost_bound_rp"] > sample["total_cost"], inner
-# (The reported bound is rounded to whole rupiah, so allow 2 Rp.)
-assert abs(inner["flexible_penalty_rp"] - flexible_penalty_rp(inner["day_cost_bound_rp"])) <= 2, inner
-assert inner["flexible_penalty_rp"] > inner["day_cost_bound_rp"], inner
-assert inner["must_penalty_rp"] > 3 * inner["flexible_penalty_rp"] + inner["day_cost_bound_rp"], inner
+inner = sample["internal"]  # in solver points: hundredths of a rupiah for cost
+assert inner["objective_bound"] / COST_SCALE > sample["total_cost"], inner
+# (The reported bound is rounded to a whole point, so allow 2 points.)
+assert abs(inner["flexible_penalty"] - flexible_penalty(inner["objective_bound"])) <= 2, inner
+assert inner["flexible_penalty"] > inner["objective_bound"], inner
+assert inner["must_penalty"] > 3 * inner["flexible_penalty"] + inner["objective_bound"], inner
 
 # Check 3: a flexible order is never dropped just to save money. With room
 # for everything, marking every order flexible changes nothing.
@@ -118,7 +118,7 @@ assert o08_extra > 2_000_000, o08_extra
 # With every order flexible and room for all, nothing is dropped.
 exp_flex = solve(orders.assign(priority="flexible"), pricey, time_limit_seconds=2)
 assert exp_flex["skipped"] == [], exp_flex["skipped"]
-assert exp_flex["internal"]["flexible_penalty_rp"] > exp_flex["total_cost"]
+assert exp_flex["internal"]["flexible_penalty"] / COST_SCALE > exp_flex["total_cost"]
 # Vans too full: still the flexible order goes, not the expensive must one.
 exp_full = solve(flexible(full, ["O06"]), pricey, time_limit_seconds=2)
 assert skipped_ids(exp_full) == ["O06"], exp_full["skipped"]

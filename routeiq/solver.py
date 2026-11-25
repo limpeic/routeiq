@@ -29,57 +29,99 @@ DAY_SECONDS = 24 * 3600
 WAIT_COST_PER_S = max(1, round(WAITING_COST_RP_PER_HOUR * COST_SCALE / 3600))
 FINISH_COST_PER_S = max(1, round(FINISH_TIEBREAK_RP_PER_HOUR * COST_SCALE / 3600))
 
-# Cost the solver "pays" for skipping an order. Internal only: never shown to
-# drivers or owners. (In build step 6 courier orders get their courier fee.)
+# ---- Objectives ----------------------------------------------------------
+# What the solver minimizes. Whatever the objective, the report always shows
+# real cost (Rp), time and distance.
+#   cost:     km cost + driver pay + fixed costs (hundredths of a rupiah)
+#   distance: total km only, the same for every van
+OBJECTIVES = ("cost", "distance")
+OBJECTIVE_LABELS = {"cost": "lowest cost", "distance": "shortest distance"}
+
+# Shortest distance works in "points": 1 metre = 10.000 points. The two small
+# internal steering costs (waiting, finishing late) stay on as tie-breakers,
+# sized so an hour of waiting is worth only 3,6 m and an hour of finish time
+# 0,36 m. So they only choose between plans of (almost) the same length.
+DISTANCE_POINTS_PER_KM = 10_000_000
+DISTANCE_WAIT_PER_S = 10
+DISTANCE_FINISH_PER_S = 1
+
+
+def objective_weights(objective, vehicles):
+    """What each van "costs" the solver, in whole points, for one objective.
+
+    Returns one dict per van:
+      per_km      points per km driven
+      span_per_s  points per second from departure to return
+      fixed       points if the van is used at all
+      wait_per_s  points per second of waiting (internal)
+      finish_per_s points per second of finish time after shift start (internal)
+    For "cost", points are hundredths of a rupiah, exactly the real costs.
+    """
+    if objective not in OBJECTIVES:
+        raise ValueError(f"objective must be one of {', '.join(OBJECTIVES)}, not {objective!r}")
+    weights = []
+    for v in vehicles:
+        if objective == "distance":
+            weights.append({"per_km": DISTANCE_POINTS_PER_KM, "span_per_s": 0, "fixed": 0,
+                            "wait_per_s": DISTANCE_WAIT_PER_S, "finish_per_s": DISTANCE_FINISH_PER_S})
+            continue
+        # cost. Driver pay by pay mode: hourly (both kinds) pays every second
+        # of the span, waiting included (hourly_fixed departs at shift start,
+        # so its span runs from shift start). Daily pays the day rate as a
+        # fixed cost, only if the van goes out.
+        fixed = float(v["fixed_cost"])
+        span = 0
+        if pay_mode(v) == "daily":
+            fixed += float(v["driver_cost_per_day"])
+        else:
+            span = round(float(v["driver_cost_per_hour"]) * COST_SCALE / 3600)
+        weights.append({"per_km": int(v["cost_per_km"]) * COST_SCALE, "span_per_s": span,
+                        "fixed": round(fixed * COST_SCALE),
+                        "wait_per_s": WAIT_COST_PER_S, "finish_per_s": FINISH_COST_PER_S})
+    return weights
+
+
+# Points the solver "pays" for skipping an order. Internal only: never shown
+# to drivers or owners. (In build step 6 courier orders get their courier fee.)
 #
-# The penalties scale with each run's own data, so they work the same for two
-# vans or fifty. day_cost_bound_rp() works out a cost that NO plan for the day
-# can exceed, then:
+# The penalties scale with each run's own data and objective, so they work
+# the same for two vans or fifty, in rupiah or in metres. objective_bound()
+# works out a score that NO plan for the day can exceed, then:
 #   flexible = FLEXIBLE_PENALTY_MULTIPLE x that bound. Dropping a flexible
-#              order can never save money, even if it saved the whole day.
+#              order can never improve the score, even if it saved everything.
 #   must     = (number of flexible orders + 1) x the flexible penalty. More
-#              than dropping every flexible order AND the whole route cost.
+#              than dropping every flexible order AND the whole day's score.
 FLEXIBLE_PENALTY_MULTIPLE = 2
 
 
-def day_cost_bound_rp(vehicles, dist_m, starts, first_order_node):
-    """An upper bound on the solver's cost for the whole day, in rupiah.
+def objective_bound(weights, vehicles, dist_m, starts, first_order_node):
+    """An upper bound on the solver's score for the whole day, in points.
 
-    Penalties are left out; everything else the solver counts is in, including
-    the internal waiting and finish costs.
+    Penalties are left out; everything else the solver counts is in.
       - km: every van leaves its start at most once and every order's place at
         most once, so the day's km is at most the longest leg out of each of
-        those places, added up. Priced at the highest cost per km.
-      - each van: its fixed cost, plus its driver for the whole shift (or the
-        day rate), plus waiting and finish costs for the whole shift (waiting
-        and finish time can't be longer than the shift).
+        those places, added up. Priced at the highest per-km weight.
+      - each van: its fixed points, plus span, waiting and finish points for
+        the whole shift (none of those times can be longer than the shift).
     """
-    def longest_leg_km(node):
-        return max(dist_m[node]) / 1000
-
     places = list(starts) + list(range(first_order_node, len(dist_m)))
-    km = sum(longest_leg_km(node) for node in places)
-    bound = km * max(float(v["cost_per_km"]) for v in vehicles)
-    for v in vehicles:
+    km = sum(max(dist_m[node]) / 1000 for node in places)
+    bound = km * max(w["per_km"] for w in weights)
+    for w, v in zip(weights, vehicles):
         shift_s = hhmm_to_seconds(v["shift_end"]) - hhmm_to_seconds(v["shift_start"])
-        if pay_mode(v) == "daily":
-            driver = float(v["driver_cost_per_day"])
-        else:
-            driver = shift_s / 3600 * float(v["driver_cost_per_hour"])
-        steering = shift_s * (WAIT_COST_PER_S + FINISH_COST_PER_S) / COST_SCALE
-        bound += float(v["fixed_cost"]) + driver + steering
+        bound += w["fixed"] + shift_s * (w["span_per_s"] + w["wait_per_s"] + w["finish_per_s"])
     return bound
 
 
-def flexible_penalty_rp(bound_rp):
-    """Penalty for skipping a flexible order: a multiple of the day's cost bound."""
-    return int(FLEXIBLE_PENALTY_MULTIPLE * bound_rp) + 1
+def flexible_penalty(bound):
+    """Penalty for skipping a flexible order: a multiple of the day's bound."""
+    return int(FLEXIBLE_PENALTY_MULTIPLE * bound) + 1
 
 
-def drop_penalties(orders, bound_rp):
-    """Rupiah penalty for skipping each order, by its priority (see above)."""
+def drop_penalties(orders, bound):
+    """Penalty (points) for skipping each order, by its priority (see above)."""
     levels = [priority(o) for o in orders]
-    flexible = flexible_penalty_rp(bound_rp)
+    flexible = flexible_penalty(bound)
     must = (levels.count("flexible") + 1) * flexible
     return [must if p == "must" else flexible for p in levels]
 
@@ -276,12 +318,13 @@ def unload_minutes(order, default_min):
     return default_min if pd.isna(value) else int(value)
 
 
-def _route_once(travel, dist_m, demands, service, windows, penalties, vehicles, starts, ends,
-                first_order_node, time_limit_seconds):
+def _route_once(travel, dist_m, demands, service, windows, penalties, weights, vehicles, starts,
+                ends, first_order_node, time_limit_seconds):
     """Build and solve one OR-Tools model with a fixed travel-time table.
 
     travel[i][j]: seconds to drive from node i to node j (traffic included).
-    penalties[k]: rupiah the solver "pays" for skipping order k.
+    penalties[k]: points the solver "pays" for skipping order k.
+    weights: each van's points per km, per second, etc. (objective_weights).
     Returns None if no plan exists, otherwise a dict with each van's node
     sequence (start, stops..., end), its departure time, and the objective.
     """
@@ -343,7 +386,7 @@ def _route_once(travel, dist_m, demands, service, windows, penalties, vehicles, 
     # A disjunction is a group of nodes of which at most one is visited; with a
     # single node in the group it simply means "visit it, or pay the penalty".
     for k, penalty in enumerate(penalties):
-        routing.AddDisjunction([manager.NodeToIndex(first_order_node + k)], penalty * COST_SCALE)
+        routing.AddDisjunction([manager.NodeToIndex(first_order_node + k)], penalty)
 
     # Each van must leave and return within its shift.
     for v_id, v in enumerate(vehicles):
@@ -364,42 +407,35 @@ def _route_once(travel, dist_m, demands, service, windows, penalties, vehicles, 
         routing.AddVariableMaximizedByFinalizer(time_dim.CumulVar(routing.Start(v_id)))
         routing.AddVariableMinimizedByFinalizer(time_dim.CumulVar(routing.End(v_id)))
 
-    # ---- Cost (lowest-cost objective) ------------------------------------
-    for v_id, v in enumerate(vehicles):
+    # ---- Objective ---------------------------------------------------------
+    # What each van "costs" the solver comes from objective_weights(): real
+    # rupiah for lowest cost, metres for shortest distance.
+    for v_id, (v, w) in enumerate(zip(vehicles, weights)):
         shift_start_s = hhmm_to_seconds(v["shift_start"])
-        # Per-km cost on every road segment. Each van gets its own callback
-        # because an EV costs less per km than a petrol van.
-        cost_per_km = int(v["cost_per_km"])
 
-        def km_cost(from_index, to_index, cost_per_km=cost_per_km):
+        # Per-km weight on every road segment. Each van gets its own callback
+        # because, for cost, an EV costs less per km than a petrol van.
+        def km_points(from_index, to_index, per_km=w["per_km"]):
             i = manager.IndexToNode(from_index)
             j = manager.IndexToNode(to_index)
-            return dist_m[i][j] * cost_per_km * COST_SCALE // 1000
+            return dist_m[i][j] * per_km // 1000
 
-        routing.SetArcCostEvaluatorOfVehicle(routing.RegisterTransitCallback(km_cost), v_id)
+        routing.SetArcCostEvaluatorOfVehicle(routing.RegisterTransitCallback(km_points), v_id)
 
-        # Driver cost, by pay mode. The "span" is return time minus departure.
-        # - hourly (both kinds): every second of the span is paid, waiting
-        #   included. For hourly_fixed the departure is pinned to shift start
-        #   (above), so the span runs from shift start.
-        # - daily: the day rate is a fixed cost (below), so no span cost.
-        if pay_mode(v) != "daily":
-            time_dim.SetSpanCostCoefficientForVehicle(
-                round(float(v["driver_cost_per_hour"]) * COST_SCALE / 3600), v_id)
+        # Span (departure to return): hourly driver pay, for cost.
+        if w["span_per_s"]:
+            time_dim.SetSpanCostCoefficientForVehicle(w["span_per_s"], v_id)
 
         # Internal steering costs (see settings.py), never reported:
         # waiting ("slack" on the time dimension is waiting time) ...
-        time_dim.SetSlackCostCoefficientForVehicle(WAIT_COST_PER_S, v_id)
+        time_dim.SetSlackCostCoefficientForVehicle(w["wait_per_s"], v_id)
         # ... and finishing late: a soft upper bound at shift start costs
         # this much per second of finish time after shift start.
-        time_dim.SetCumulVarSoftUpperBound(routing.End(v_id), shift_start_s, FINISH_COST_PER_S)
+        time_dim.SetCumulVarSoftUpperBound(routing.End(v_id), shift_start_s, w["finish_per_s"])
 
-        # Fixed cost, only charged if the van is actually used. A daily
-        # driver's day rate counts here too: paid only if the van goes out.
-        fixed = float(v["fixed_cost"])
-        if pay_mode(v) == "daily":
-            fixed += float(v["driver_cost_per_day"])
-        routing.SetFixedCostOfVehicle(round(fixed * COST_SCALE), v_id)
+        # Fixed points, only charged if the van is actually used (fixed cost
+        # plus a daily driver's day rate, for cost).
+        routing.SetFixedCostOfVehicle(w["fixed"], v_id)
 
     # ---- Solve -----------------------------------------------------------
     # First build a quick reasonable plan, then improve it with guided local
@@ -511,8 +547,12 @@ MAX_TRAFFIC_ROUNDS = 4
 
 def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNLOAD_MIN,
           safety_buffer_min=DEFAULT_SAFETY_BUFFER_MIN, traffic=None,
-          at_risk_worse_pct=AT_RISK_TRAFFIC_WORSE_PCT, maybe_lighter_pct=MAYBE_TRAFFIC_LIGHTER_PCT):
+          at_risk_worse_pct=AT_RISK_TRAFFIC_WORSE_PCT, maybe_lighter_pct=MAYBE_TRAFFIC_LIGHTER_PCT,
+          objective="cost"):
     """Plan the day.
+
+    objective: what to minimize, one of OBJECTIVES ("cost", "distance"). The
+    result always reports cost, time and distance whatever the objective.
 
     traffic: a TrafficTable (see traffic.py), or None for plain OSRM times.
     at_risk_worse_pct / maybe_lighter_pct: the confidence labels (see step 4
@@ -535,6 +575,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     # pandas gives numpy numbers; OR-Tools wants plain Python ones, so convert.
     orders = orders.to_dict("records")
     vehicles = vehicles.to_dict("records")
+    weights = objective_weights(objective, vehicles)
 
     # Orders marked include = "no" are left out of today's plan before anything
     # else happens: the solver never sees them. They are listed separately as
@@ -575,8 +616,8 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
 
     # ---- 2. Travel times and distances (one OSRM call) --------------------
     time_m, dist_m = get_travel_matrix(locations)
-    cost_bound = day_cost_bound_rp(vehicles, dist_m, starts, first_order_node)
-    penalties = drop_penalties(orders, cost_bound)
+    bound = objective_bound(weights, vehicles, dist_m, starts, first_order_node)
+    penalties = drop_penalties(orders, bound)
 
     def leg_factor(i, j, t):
         """Traffic factor for driving i -> j, leaving at t."""
@@ -595,8 +636,8 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             # Each leg's factor comes from when we think the van leaves its start.
             planned_f = [[leg_factor(i, j, leave_guess.get(i, 0)) for j in range(n)] for i in range(n)]
             travel = [[round(time_m[i][j] * planned_f[i][j]) for j in range(n)] for i in range(n)]
-            plan = _route_once(travel, dist_m, demands, service, windows, penalties, vehicles, starts,
-                               ends, first_order_node, time_limit_seconds)
+            plan = _route_once(travel, dist_m, demands, service, windows, penalties, weights, vehicles,
+                               starts, ends, first_order_node, time_limit_seconds)
             if plan is None:
                 break  # no plan this round, so no real times to improve the guess with
 
@@ -648,7 +689,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     if maybe_lighter_pct > 0 and best["skipped_nodes"]:
         k0 = first_order_node
         skipped_total = sum(penalties[node - k0] for node in best["skipped_nodes"])
-        keep = skipped_total + flexible_penalty_rp(cost_bound)
+        keep = skipped_total + flexible_penalty(bound)
         light_penalties = [p if k0 + k in best["skipped_nodes"] else max(p, keep)
                            for k, p in enumerate(penalties)]
         light_rounds = plan_in_rounds(scaled(1 - maybe_lighter_pct / 100), light_penalties)
@@ -738,6 +779,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
 
     return {
         "ok": True,
+        "objective": objective,
         "routes": routes,
         "skipped": skipped,
         # Left out on purpose (include = no). Not skipped, not in any total.
@@ -760,11 +802,12 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         # The solver's internal score (hundredths of a rupiah, drop penalties
         # included). For tests and debugging only; never show it in the UI.
         "solver_objective": best["plan"]["objective"],
-        # Also for tests only: the day's cost bound and the two penalty levels (Rp).
+        # Also for tests only: the day's bound and the two penalty levels, in
+        # the objective's points (hundredths of a rupiah for cost).
         "internal": {
-            "day_cost_bound_rp": round(cost_bound),
-            "flexible_penalty_rp": flexible_penalty_rp(cost_bound),
-            "must_penalty_rp": max(penalties) if penalties else None,
+            "objective_bound": round(bound),
+            "flexible_penalty": flexible_penalty(bound),
+            "must_penalty": max(penalties) if penalties else None,
         },
     }
 
