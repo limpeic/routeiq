@@ -8,6 +8,7 @@ import pandas as pd
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from routeiq.links import google_maps_link, waze_link
+from routeiq.orders import stop_details
 from routeiq.settings import DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN
 from routeiq.traffic import area_of, normalise_area
 from routeiq.travel import get_travel_matrix
@@ -513,6 +514,8 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                 "traffic_factor": leg["factor"],
                 "google_maps": google_maps_link(lat, lng),
                 "waze": waze_link(lat, lng),
+                # contact_name, phone, items, notes: for the driver only.
+                **stop_details(o),
             })
         end_leg = r["legs"][-1] if r["used"] else None
         routes.append({

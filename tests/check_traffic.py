@@ -8,12 +8,13 @@ from pathlib import Path
 
 import pandas as pd
 
+from routeiq.orders import load_orders
 from routeiq.solver import best_round, hhmm_to_seconds, order_window, solve
 from routeiq.traffic import TrafficTable, area_of, day_type_of, normalise_area
 from routeiq.travel import get_travel_matrix
 
 DATA = Path(__file__).resolve().parent.parent / "data"
-orders = pd.read_csv(DATA / "orders.csv")
+orders = load_orders(DATA / "orders.csv")
 vehicles = pd.read_csv(DATA / "vehicles.csv")
 WEDNESDAY, SATURDAY = datetime.date(2026, 11, 25), datetime.date(2026, 11, 28)
 

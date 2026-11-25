@@ -10,11 +10,12 @@ from pathlib import Path
 
 import pandas as pd
 
+from routeiq.orders import load_orders
 from routeiq.solver import hhmm_to_seconds, solve
 from routeiq.travel import get_travel_matrix
 
 DATA = Path(__file__).resolve().parent.parent / "data"
-orders = pd.read_csv(DATA / "orders.csv")
+orders = load_orders(DATA / "orders.csv")
 vehicles = pd.read_csv(DATA / "vehicles.csv")
 by_id = orders.set_index("order_id")
 

@@ -7,10 +7,11 @@ from pathlib import Path
 
 import pandas as pd
 
+from routeiq.orders import load_orders
 from routeiq.solver import max_work_seconds, solve
 
 DATA = Path(__file__).resolve().parent.parent / "data"
-orders = pd.read_csv(DATA / "orders.csv")
+orders = load_orders(DATA / "orders.csv")
 vehicles = pd.read_csv(DATA / "vehicles.csv")
 
 # Check 1: reading the setting. Blank or missing means no limit.

@@ -13,6 +13,7 @@ import sys
 
 import pandas as pd
 
+from routeiq.orders import load_orders
 from routeiq.settings import DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN
 from routeiq.solver import solve
 from routeiq.traffic import TrafficTable
@@ -38,7 +39,7 @@ def main():
     parser.add_argument("--no-traffic", action="store_true", help="ignore traffic, use plain OSRM times")
     args = parser.parse_args()
 
-    orders = pd.read_csv(args.orders)
+    orders = load_orders(args.orders)
     vehicles = pd.read_csv(args.vehicles)
     traffic = None if args.no_traffic else TrafficTable.from_csv(args.traffic, args.date)
 
@@ -80,6 +81,13 @@ def main():
                   f"{s['quantity']:>2} boxes, {s['unload_min']} min stop")
             print(f"    drive {s['drive_min']:.0f} min (traffic x{s['traffic_factor']:.2f}), "
                   f"area {s['area']}")
+            contact = "  ".join(x for x in (s["contact_name"], s["phone"]) if x)
+            if contact:
+                print(f"    contact: {contact}")
+            if s["items"]:
+                print(f"    items:   {s['items']}")
+            if s["notes"]:
+                print(f"    notes:   {s['notes']}")
             print(f"    {s['google_maps']}")
         e = r["end_leg"]
         print(f"    -> end point {r['return']}: drive {e['drive_min']:.0f} min "

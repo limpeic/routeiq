@@ -7,11 +7,12 @@ from pathlib import Path
 
 import pandas as pd
 
+from routeiq.orders import load_orders
 from routeiq.solver import hhmm_to_seconds, order_window, solve
 
 # Find data/ relative to this file, so the script works from any folder.
 DATA = Path(__file__).resolve().parent.parent / "data"
-orders = pd.read_csv(DATA / "orders.csv")
+orders = load_orders(DATA / "orders.csv")
 vehicles = pd.read_csv(DATA / "vehicles.csv")
 result = solve(orders, vehicles, time_limit_seconds=3)
 assert result["ok"], result.get("message")
