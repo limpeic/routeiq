@@ -6,6 +6,7 @@ Usage (from the project root):
     .venv/bin/python solve.py --date 2026-11-28        (a Saturday: weekend traffic)
     .venv/bin/python solve.py --no-traffic             (plain OSRM times)
     .venv/bin/python solve.py --objective distance     (shortest distance instead of lowest cost)
+    .venv/bin/python solve.py --objective fastest      (last van back as early as possible)
 """
 
 import argparse
@@ -155,6 +156,7 @@ def main():
         for w in result["warnings"]:
             print(f"  {w}")
         print("=" * 72)
+    print(f"LAST VAN BACK: {result['last_return']} ({result['finish_min']:.0f} min after the first shift start)")
     print(f"TOTAL: {result['total_km']:.1f} km, {result['total_drive_min']:.0f} min driving, "
           f"{result['total_shift_min']:.0f} min of driver time, cost {rupiah(result['total_cost'])}")
 

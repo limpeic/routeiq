@@ -3,8 +3,9 @@
 Run:  .venv/bin/python tests/check_objectives.py
 
 Whatever the objective, the report always shows real cost (Rp), time and
-distance. So far: "cost" (lowest cost, the default) and "distance" (shortest
-total km, the same for every van).
+distance. So far: "cost" (lowest cost, the default), "distance" (shortest
+total km, the same for every van) and "fastest" (the last van back as early as
+possible, then lowest cost).
 """
 
 import subprocess
@@ -28,7 +29,7 @@ def used(result):
 
 
 # Check 1: cost is the default, and a wrong name is rejected.
-assert OBJECTIVES[:2] == ("cost", "distance")
+assert OBJECTIVES[:3] == ("cost", "distance", "fastest")
 cost = solve(orders, vehicles, time_limit_seconds=3)
 assert cost["objective"] == "cost" and cost["total_cost"] == 506_893, cost["total_cost"]
 try:
@@ -86,7 +87,36 @@ all_flex = solve(orders.assign(priority="flexible"), vehicles, time_limit_second
 assert all_flex["skipped"] == [], all_flex["skipped"]
 assert all_flex["internal"]["flexible_penalty"] > all_flex["solver_objective"]
 
-# Check 7: the CLI takes --objective and says which one it used.
+# Check 7: fastest on the sample. Cilandak's window opens at 12:00, so no
+# plan can bring the last van back before about 12:10. Every plan ties on
+# that, and the tie goes to lowest cost: the same plan as lowest cost.
+fast = solve(orders, vehicles, time_limit_seconds=3, objective="fastest")
+assert fast["objective"] == "fastest" and fast["skipped"] == []
+assert fast["last_return"] == cost["last_return"] == "12:10", (fast["last_return"], cost["last_return"])
+assert fast["total_cost"] == cost["total_cost"], (fast["total_cost"], cost["total_cost"])
+assert abs(fast["finish_min"] - 310) < 1, fast["finish_min"]  # 07:00 -> 12:10 (exact seconds, not rounded)
+
+# Check 8: without the late window starts (Kemang 11:00, Cilandak 12:00),
+# fastest brings the last van back much earlier than lowest cost, and pays
+# more for it.
+early = orders.assign(tw_start=[None if o in ("O06", "O11") else t
+                                for o, t in zip(orders["order_id"], orders["tw_start"])])
+e_cost = solve(early, vehicles, time_limit_seconds=3)
+e_fast = solve(early, vehicles, time_limit_seconds=3, objective="fastest")
+gain = e_cost["finish_min"] - e_fast["finish_min"]
+assert gain >= 30, (e_cost["last_return"], e_fast["last_return"])
+assert e_fast["total_cost"] > e_cost["total_cost"], (e_fast["total_cost"], e_cost["total_cost"])
+assert e_fast["skipped"] == [] and e_cost["skipped"] == []
+
+# Check 9: an unused van doesn't count as "the last van". Van 2 works an
+# afternoon shift (13:00-20:00); one any-time order goes on Van 1 in the
+# morning. If unused vans counted, the last return would be 13:00 or later.
+afternoon = vehicles.assign(shift_start=["07:00", "13:00"], shift_end=["17:00", "20:00"])
+r = solve(orders[orders["order_id"] == "O05"], afternoon, time_limit_seconds=1, objective="fastest")
+assert used(r) == [("Van 1 (petrol)", ["O05"])], used(r)
+assert hhmm_to_seconds(r["last_return"]) < hhmm_to_seconds("10:00"), r["last_return"]
+
+# Check 10: the CLI takes --objective and says which one it used.
 out = subprocess.run([sys.executable, "solve.py", "--no-traffic", "--time-limit", "2",
                       "--objective", "distance"],
                      cwd=ROOT, capture_output=True, text=True, check=True).stdout
@@ -97,4 +127,5 @@ assert out.splitlines()[0] == "Objective: lowest cost", out.splitlines()[0]
 
 print(f"Objectives check OK: lowest cost {cost['total_km']:.1f} km Rp {cost['total_cost']:,}; "
       f"shortest distance {dist['total_km']:.1f} km Rp {dist['total_cost']:,}; "
-      f"O11 alone: cost -> petrol van, distance -> EV")
+      f"O11 alone: cost -> petrol van, distance -> EV; no late windows: fastest back "
+      f"{e_fast['last_return']} (Rp {e_fast['total_cost']:,}) vs {e_cost['last_return']} (Rp {e_cost['total_cost']:,})")

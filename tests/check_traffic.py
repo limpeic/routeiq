@@ -107,14 +107,14 @@ assert r["traffic"]["settled"] and r["warnings"] == [], (rounds, r["warnings"])
 assert r["traffic"]["used_round"] == 2, rounds
 
 # Check 5: if rounds don't settle, the best RE-TIMED round wins, not the last.
-fake = [{"round": 1, "settled": False, "problems": [], "skipped_nodes": [], "cost": 300},
-        {"round": 2, "settled": False, "problems": [], "skipped_nodes": [], "cost": 250},
-        {"round": 3, "settled": False, "problems": ["late"], "skipped_nodes": [], "cost": 100},
-        {"round": 4, "settled": False, "problems": [], "skipped_nodes": [7], "cost": 90}]
+fake = [{"round": 1, "settled": False, "problems": [], "skipped_nodes": [], "score": 300},
+        {"round": 2, "settled": False, "problems": [], "skipped_nodes": [], "score": 250},
+        {"round": 3, "settled": False, "problems": ["late"], "skipped_nodes": [], "score": 100},
+        {"round": 4, "settled": False, "problems": [], "skipped_nodes": [7], "score": 90}]
 assert best_round(fake)["round"] == 2
 # On an equal re-timed plan, a settled round beats an earlier unsettled one.
-tie = [{"round": 1, "settled": False, "problems": [], "skipped_nodes": [], "cost": 100},
-       {"round": 2, "settled": True, "problems": [], "skipped_nodes": [], "cost": 100}]
+tie = [{"round": 1, "settled": False, "problems": [], "skipped_nodes": [], "score": 100},
+       {"round": 2, "settled": True, "problems": [], "skipped_nodes": [], "score": 100}]
 assert best_round(tie)["round"] == 2
 
 print(f"Traffic check OK: weekday plan Rp {result['total_cost']:,} vs Rp {plain['total_cost']:,} "

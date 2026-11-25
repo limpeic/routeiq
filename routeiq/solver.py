@@ -34,8 +34,10 @@ FINISH_COST_PER_S = max(1, round(FINISH_TIEBREAK_RP_PER_HOUR * COST_SCALE / 3600
 # real cost (Rp), time and distance.
 #   cost:     km cost + driver pay + fixed costs (hundredths of a rupiah)
 #   distance: total km only, the same for every van
-OBJECTIVES = ("cost", "distance")
-OBJECTIVE_LABELS = {"cost": "lowest cost", "distance": "shortest distance"}
+#   fastest:  the time the LAST van gets back, then lowest cost among plans
+#             that finish at the same time
+OBJECTIVES = ("cost", "distance", "fastest")
+OBJECTIVE_LABELS = {"cost": "lowest cost", "distance": "shortest distance", "fastest": "fastest"}
 
 # Shortest distance works in "points": 1 metre = 10.000 points. The two small
 # internal steering costs (waiting, finishing late) stay on as tie-breakers,
@@ -56,6 +58,8 @@ def objective_weights(objective, vehicles):
       wait_per_s  points per second of waiting (internal)
       finish_per_s points per second of finish time after shift start (internal)
     For "cost", points are hundredths of a rupiah, exactly the real costs.
+    "fastest" uses the cost weights too; the last van's return time is added
+    on top by makespan_points_per_s().
     """
     if objective not in OBJECTIVES:
         raise ValueError(f"objective must be one of {', '.join(OBJECTIVES)}, not {objective!r}")
@@ -94,7 +98,44 @@ def objective_weights(objective, vehicles):
 FLEXIBLE_PENALTY_MULTIPLE = 2
 
 
-def objective_bound(weights, vehicles, dist_m, starts, first_order_node):
+def makespan_points_per_s(objective, cost_bound):
+    """Points per second of the LAST van's return time (0 = not counted).
+
+    fastest: more than the whole day's cost bound, so one second earlier for
+    the last van always beats any cost saving. Cost only decides between
+    plans whose last van returns at the same moment.
+    """
+    if objective == "fastest":
+        return int(cost_bound) + 1
+    return 0
+
+
+def day_start_s(vehicles):
+    """The earliest shift start: finish durations are measured from here."""
+    return min(hhmm_to_seconds(v["shift_start"]) for v in vehicles)
+
+
+def last_return_s(timed_routes, vehicles):
+    """Clock time the last USED van reaches its end point (day start if none)."""
+    finishes = [r["finish"] for r in timed_routes if r["used"]]
+    return max(finishes) if finishes else day_start_s(vehicles)
+
+
+def plan_score(objective, timed_routes, vehicles):
+    """How good a re-timed plan is for this objective (smaller is better).
+
+    Used to choose between traffic rounds, so each objective is judged by what
+    it is trying to minimize.
+    """
+    cost = sum(_route_cost(r, v) for r, v in zip(timed_routes, vehicles))
+    if objective == "distance":
+        return sum(leg["km"] for r in timed_routes for leg in r["legs"])
+    if objective == "fastest":
+        return (last_return_s(timed_routes, vehicles), cost)
+    return cost
+
+
+def objective_bound(weights, vehicles, dist_m, starts, first_order_node, makespan_per_s=0):
     """An upper bound on the solver's score for the whole day, in points.
 
     Penalties are left out; everything else the solver counts is in.
@@ -103,6 +144,7 @@ def objective_bound(weights, vehicles, dist_m, starts, first_order_node):
         those places, added up. Priced at the highest per-km weight.
       - each van: its fixed points, plus span, waiting and finish points for
         the whole shift (none of those times can be longer than the shift).
+      - the last van's return time (fastest): at most the latest shift end.
     """
     places = list(starts) + list(range(first_order_node, len(dist_m)))
     km = sum(max(dist_m[node]) / 1000 for node in places)
@@ -110,6 +152,7 @@ def objective_bound(weights, vehicles, dist_m, starts, first_order_node):
     for w, v in zip(weights, vehicles):
         shift_s = hhmm_to_seconds(v["shift_end"]) - hhmm_to_seconds(v["shift_start"])
         bound += w["fixed"] + shift_s * (w["span_per_s"] + w["wait_per_s"] + w["finish_per_s"])
+    bound += makespan_per_s * max(hhmm_to_seconds(v["shift_end"]) for v in vehicles)
     return bound
 
 
@@ -318,13 +361,14 @@ def unload_minutes(order, default_min):
     return default_min if pd.isna(value) else int(value)
 
 
-def _route_once(travel, dist_m, demands, service, windows, penalties, weights, vehicles, starts,
-                ends, first_order_node, time_limit_seconds):
+def _route_once(travel, dist_m, demands, service, windows, penalties, weights, makespan_per_s,
+                vehicles, starts, ends, first_order_node, time_limit_seconds):
     """Build and solve one OR-Tools model with a fixed travel-time table.
 
     travel[i][j]: seconds to drive from node i to node j (traffic included).
     penalties[k]: points the solver "pays" for skipping order k.
     weights: each van's points per km, per second, etc. (objective_weights).
+    makespan_per_s: points per second of the last van's return time (0 = off).
     Returns None if no plan exists, otherwise a dict with each van's node
     sequence (start, stops..., end), its departure time, and the objective.
     """
@@ -437,6 +481,24 @@ def _route_once(travel, dist_m, demands, service, windows, penalties, weights, v
         # plus a daily driver's day rate, for cost).
         routing.SetFixedCostOfVehicle(w["fixed"], v_id)
 
+    # ---- Last van's return time (fastest) ----------------------------------
+    # OR-Tools' "global span" costs (latest return - earliest departure). On
+    # the Time dimension that would reward vans for LEAVING later, so we use a
+    # second, helper dimension where every van starts at 0 and its end value
+    # must be at least its real return time. Its global span is then exactly
+    # the last van's return time. Unused vans are let off (their return time
+    # can't count), via the van's "active" 0/1 variable.
+    if makespan_per_s:
+        zero = routing.RegisterTransitCallback(lambda from_index, to_index: 0)
+        routing.AddDimension(zero, DAY_SECONDS, DAY_SECONDS, True, "LastReturn")
+        last_dim = routing.GetDimensionOrDie("LastReturn")
+        solver = routing.solver()
+        for v_id in range(num_vehicles):
+            used = routing.ActiveVehicleVar(v_id)
+            solver.Add(last_dim.CumulVar(routing.End(v_id))
+                       >= time_dim.CumulVar(routing.End(v_id)) - DAY_SECONDS * (1 - used))
+        last_dim.SetGlobalSpanCostCoefficient(makespan_per_s)
+
     # ---- Solve -----------------------------------------------------------
     # First build a quick reasonable plan, then improve it with guided local
     # search until the time limit runs out.
@@ -533,10 +595,11 @@ def best_round(rounds):
     """The round whose RE-TIMED plan is best, which is not always the last one.
 
     Fewest broken rules (late stops, shift or max hours overruns) first, then
-    fewest skipped orders, then lowest cost. If still tied, prefer a settled
-    round (the solver planned it with the right times), then the earliest.
+    fewest skipped orders, then the best score for the objective (plan_score).
+    If still tied, prefer a settled round (the solver planned it with the
+    right times), then the earliest.
     """
-    return min(rounds, key=lambda r: (len(r["problems"]), len(r["skipped_nodes"]), r["cost"],
+    return min(rounds, key=lambda r: (len(r["problems"]), len(r["skipped_nodes"]), r["score"],
                                       not r["settled"]))
 
 
@@ -551,7 +614,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
           objective="cost"):
     """Plan the day.
 
-    objective: what to minimize, one of OBJECTIVES ("cost", "distance"). The
+    objective: what to minimize, one of OBJECTIVES ("cost", "distance", "fastest"). The
     result always reports cost, time and distance whatever the objective.
 
     traffic: a TrafficTable (see traffic.py), or None for plain OSRM times.
@@ -616,7 +679,9 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
 
     # ---- 2. Travel times and distances (one OSRM call) --------------------
     time_m, dist_m = get_travel_matrix(locations)
-    bound = objective_bound(weights, vehicles, dist_m, starts, first_order_node)
+    cost_bound = objective_bound(weights, vehicles, dist_m, starts, first_order_node)
+    makespan_per_s = makespan_points_per_s(objective, cost_bound)
+    bound = objective_bound(weights, vehicles, dist_m, starts, first_order_node, makespan_per_s)
     penalties = drop_penalties(orders, bound)
 
     def leg_factor(i, j, t):
@@ -636,8 +701,9 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             # Each leg's factor comes from when we think the van leaves its start.
             planned_f = [[leg_factor(i, j, leave_guess.get(i, 0)) for j in range(n)] for i in range(n)]
             travel = [[round(time_m[i][j] * planned_f[i][j]) for j in range(n)] for i in range(n)]
-            plan = _route_once(travel, dist_m, demands, service, windows, penalties, weights, vehicles,
-                               starts, ends, first_order_node, time_limit_seconds)
+            plan = _route_once(travel, dist_m, demands, service, windows, penalties, weights,
+                               makespan_per_s, vehicles, starts, ends, first_order_node,
+                               time_limit_seconds)
             if plan is None:
                 break  # no plan this round, so no real times to improve the guess with
 
@@ -651,6 +717,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             cost = sum(_route_cost(r, v) for r, v in zip(timed, vehicles))
             rounds.append({"round": round_no, "plan": plan, "timed": timed, "problems": problems,
                            "skipped_nodes": skipped_nodes, "settled": settled, "cost": cost,
+                           "score": plan_score(objective, timed, vehicles),
                            "travel": travel})
             if settled:
                 break
@@ -799,6 +866,10 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         "total_drive_min": sum(r["drive_min"] for r in routes),
         "total_shift_min": sum(r["shift_min"] for r in routes),
         "total_cost": sum(r["cost"] for r in routes),
+        # When the last van gets back, as a clock time and as minutes after
+        # the day's first shift start.
+        "last_return": seconds_to_hhmm(last_return_s(best["timed"], vehicles)),
+        "finish_min": (last_return_s(best["timed"], vehicles) - day_start_s(vehicles)) / 60,
         # The solver's internal score (hundredths of a rupiah, drop penalties
         # included). For tests and debugging only; never show it in the UI.
         "solver_objective": best["plan"]["objective"],
