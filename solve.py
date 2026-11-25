@@ -3,15 +3,19 @@
 Usage (from the project root):
     .venv/bin/python solve.py
     .venv/bin/python solve.py --orders data/orders.csv --vehicles data/vehicles.csv --time-limit 10
+    .venv/bin/python solve.py --date 2026-11-28        (a Saturday: weekend traffic)
+    .venv/bin/python solve.py --no-traffic             (plain OSRM times)
 """
 
 import argparse
+import datetime
 import sys
 
 import pandas as pd
 
 from routeiq.settings import DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN
 from routeiq.solver import solve
+from routeiq.traffic import TrafficTable
 from routeiq.travel import TravelMatrixError
 
 
@@ -28,15 +32,20 @@ def main():
                         help="minutes per stop when an order's service_min is blank")
     parser.add_argument("--safety-buffer-min", type=int, default=DEFAULT_SAFETY_BUFFER_MIN,
                         help="plan each arrival at least this many minutes before its window ends")
+    parser.add_argument("--date", type=datetime.date.fromisoformat, default=datetime.date.today(),
+                        help="delivery date, YYYY-MM-DD (picks weekday or weekend traffic); default today")
+    parser.add_argument("--traffic", default="data/traffic.csv", help="traffic factor table")
+    parser.add_argument("--no-traffic", action="store_true", help="ignore traffic, use plain OSRM times")
     args = parser.parse_args()
 
     orders = pd.read_csv(args.orders)
     vehicles = pd.read_csv(args.vehicles)
+    traffic = None if args.no_traffic else TrafficTable.from_csv(args.traffic, args.date)
 
     try:
         result = solve(orders, vehicles, time_limit_seconds=args.time_limit,
                        default_unload_min=args.default_unload_min,
-                       safety_buffer_min=args.safety_buffer_min)
+                       safety_buffer_min=args.safety_buffer_min, traffic=traffic)
     except TravelMatrixError as exc:
         sys.exit(f"Travel times unavailable: {exc}")
 
@@ -44,6 +53,18 @@ def main():
         sys.exit(result["message"])
 
     print(f"Safety buffer: arrive at least {args.safety_buffer_min} min before each window ends")
+    t = result["traffic"]
+    if not t["enabled"]:
+        print("Traffic: off (plain OSRM times)")
+    else:
+        print(f"Traffic: {args.date:%a %d %b %Y} ({t['day_type']}), factors from {args.traffic} "
+              f"(placeholder guesses, calibrate them)")
+        for rd in t["rounds"]:
+            used = "  <- used" if rd["round"] == t["used_round"] else ""
+            print(f"  round {rd['round']}: {'settled' if rd['settled'] else 'not settled'}, "
+                  f"{rd['problems']} problems, {rd['skipped']} skipped, cost {rupiah(rd['cost'])}{used}")
+        if not t["settled"]:
+            print(f"  Times did not settle in {len(t['rounds'])} rounds; using the best re-timed round.")
     for r in result["routes"]:
         print("=" * 72)
         if not r["used"]:
@@ -57,7 +78,12 @@ def main():
             latest = f" (plan by {s['latest']})" if s["latest"] else ""
             print(f"{n:>2}. {s['arrival']}  {s['customer']:<24} window {s['window']}{latest}  "
                   f"{s['quantity']:>2} boxes, {s['unload_min']} min stop")
+            print(f"    drive {s['drive_min']:.0f} min (traffic x{s['traffic_factor']:.2f}), "
+                  f"area {s['area']}")
             print(f"    {s['google_maps']}")
+        e = r["end_leg"]
+        print(f"    -> end point {r['return']}: drive {e['drive_min']:.0f} min "
+              f"(traffic x{e['traffic_factor']:.2f})")
         print("-" * 72)
         print(f"    {r['km']:.1f} km, {r['drive_min']:.0f} min driving, "
               f"{r['shift_min']:.0f} min shift, cost {rupiah(r['cost'])}")
@@ -69,6 +95,11 @@ def main():
             print(f"  {s['order_id']}  {s['customer']:<24} {s['quantity']:>2} boxes, "
                   f"window {s['window']}")
             print(f"       reason: {s['reason'].upper()}: {s['detail']}")
+        print("=" * 72)
+    if result["warnings"]:
+        print("WARNINGS (the re-timed plan breaks these rules):")
+        for w in result["warnings"]:
+            print(f"  {w}")
         print("=" * 72)
     print(f"TOTAL: {result['total_km']:.1f} km, {result['total_drive_min']:.0f} min driving, "
           f"{result['total_shift_min']:.0f} min of driver time, cost {rupiah(result['total_cost'])}")

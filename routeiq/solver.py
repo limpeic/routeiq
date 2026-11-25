@@ -9,6 +9,7 @@ from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 
 from routeiq.links import google_maps_link, waze_link
 from routeiq.settings import DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN
+from routeiq.traffic import area_of, normalise_area
 from routeiq.travel import get_travel_matrix
 
 # OR-Tools only works with whole numbers. To keep rupiah precision on small
@@ -183,43 +184,22 @@ def unload_minutes(order, default_min):
     return default_min if pd.isna(value) else int(value)
 
 
-def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNLOAD_MIN,
-          safety_buffer_min=DEFAULT_SAFETY_BUFFER_MIN):
-    buffer_s = safety_buffer_min * 60
-    # pandas gives numpy numbers; OR-Tools wants plain Python ones, so convert.
-    orders = orders.to_dict("records")
-    vehicles = vehicles.to_dict("records")
+def _route_once(travel, dist_m, demands, service, windows, vehicles, starts, ends,
+                first_order_node, time_limit_seconds):
+    """Build and solve one OR-Tools model with a fixed travel-time table.
+
+    travel[i][j]: seconds to drive from node i to node j (traffic included).
+    Returns None if no plan exists, otherwise a dict with each van's node
+    sequence (start, stops..., end), its departure time, and the objective.
+    """
     num_vehicles = len(vehicles)
-
-    # ---- 1. Lay out the nodes -------------------------------------------
-    # Node numbers: [van starts] + [van ends] + [orders].
-    # Each node has a location, a demand (boxes) and a service time (seconds).
-    locations, demands, service = [], [], []
-    for v in vehicles:
-        locations.append((float(v["start_lat"]), float(v["start_lng"])))
-    for v in vehicles:
-        locations.append((float(v["end_lat"]), float(v["end_lng"])))
-    demands += [0] * (2 * num_vehicles)
-    service += [0] * (2 * num_vehicles)
-
-    first_order_node = 2 * num_vehicles
-    for o in orders:
-        locations.append((float(o["lat"]), float(o["lng"])))
-        demands.append(int(o["quantity"]))
-        service.append(unload_minutes(o, default_unload_min) * 60)
-
-    starts = list(range(num_vehicles))
-    ends = list(range(num_vehicles, 2 * num_vehicles))
-
-    # ---- 2. Travel times and distances (one OSRM call) --------------------
-    time_m, dist_m = get_travel_matrix(locations)
 
     # The manager translates between our node numbers and OR-Tools' internal
     # "index" numbers. Always convert with it inside callbacks.
-    manager = pywrapcp.RoutingIndexManager(len(locations), num_vehicles, starts, ends)
+    manager = pywrapcp.RoutingIndexManager(len(travel), num_vehicles, starts, ends)
     routing = pywrapcp.RoutingModel(manager)
 
-    # ---- 3. Capacity -----------------------------------------------------
+    # ---- Capacity --------------------------------------------------------
     def demand_callback(index):
         return demands[manager.IndexToNode(index)]
 
@@ -232,19 +212,21 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         "Capacity",
     )
 
-    # ---- 4. Time ---------------------------------------------------------
+    # ---- Time ------------------------------------------------------------
     # Time to go from i to j = service time at i + driving time i -> j.
     # One exception: a van's own start -> end hop counts as 0. OR-Tools models
     # an unused van as "start, then straight to end". With separate start and
     # end points that drive could break the van's shift or max hours, making
     # the whole plan infeasible, though an unused van doesn't drive at all.
     # A used van never takes this hop (it always goes via a stop).
+    own_end = dict(zip(starts, ends))
+
     def time_callback(from_index, to_index):
         i = manager.IndexToNode(from_index)
         j = manager.IndexToNode(to_index)
-        if i in starts and j == ends[starts.index(i)]:
+        if own_end.get(i) == j:
             return 0
-        return service[i] + time_m[i][j]
+        return service[i] + travel[i][j]
 
     time_cb = routing.RegisterTransitCallback(time_callback)
     routing.AddDimension(
@@ -259,7 +241,6 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     # Each order must be served inside its window, with the end pulled earlier
     # by the safety buffer. Blank sides are open (0 or end of day); the shift
     # limits below keep them in working hours.
-    windows = [planning_window(o, buffer_s) for o in orders]
     for k, (tw_start, tw_end, _label) in enumerate(windows):
         index = manager.NodeToIndex(first_order_node + k)
         time_dim.CumulVar(index).SetRange(tw_start, tw_end)
@@ -267,7 +248,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     # Let the solver skip an order if it has to, at a (high) price.
     # A disjunction is a group of nodes of which at most one is visited; with a
     # single node in the group it simply means "visit it, or pay the penalty".
-    for k in range(len(orders)):
+    for k in range(len(windows)):
         routing.AddDisjunction([manager.NodeToIndex(first_order_node + k)], DROP_PENALTY_RP * COST_SCALE)
 
     # Each van must leave and return within its shift.
@@ -286,7 +267,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         routing.AddVariableMaximizedByFinalizer(time_dim.CumulVar(routing.Start(v_id)))
         routing.AddVariableMinimizedByFinalizer(time_dim.CumulVar(routing.End(v_id)))
 
-    # ---- 5. Cost (lowest-cost objective) ---------------------------------
+    # ---- Cost (lowest-cost objective) ------------------------------------
     for v_id, v in enumerate(vehicles):
         # Per-km cost on every road segment. Each van gets its own callback
         # because an EV costs less per km than a petrol van.
@@ -307,7 +288,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         # Fixed cost, only charged if the van is actually used.
         routing.SetFixedCostOfVehicle(int(v["fixed_cost"]) * COST_SCALE, v_id)
 
-    # ---- 6. Solve --------------------------------------------------------
+    # ---- Solve -----------------------------------------------------------
     # First build a quick reasonable plan, then improve it with guided local
     # search until the time limit runs out.
     params = pywrapcp.DefaultRoutingSearchParameters()
@@ -317,91 +298,288 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
 
     solution = routing.SolveWithParameters(params)
     if solution is None:
-        return {"ok": False, "message": "No feasible plan found. Check capacities, time windows and shifts."}
+        return None
 
-    # ---- 7. Read the plan back out ---------------------------------------
-    routes = []
-    for v_id, v in enumerate(vehicles):
-        stops, km, drive_s = [], 0.0, 0
-        load = 0
+    sequences, departs = [], []
+    for v_id in range(num_vehicles):
         index = routing.Start(v_id)
-        depart = solution.Value(time_dim.CumulVar(index))
+        departs.append(solution.Value(time_dim.CumulVar(index)))
+        seq = [manager.IndexToNode(index)]
         while not routing.IsEnd(index):
-            next_index = solution.Value(routing.NextVar(index))
-            i, j = manager.IndexToNode(index), manager.IndexToNode(next_index)
-            km += dist_m[i][j] / 1000
-            drive_s += time_m[i][j]
+            index = solution.Value(routing.NextVar(index))
+            seq.append(manager.IndexToNode(index))
+        sequences.append(seq)
+    return {"sequences": sequences, "departs": departs, "objective": solution.ObjectiveValue()}
+
+
+def _retime(plan, vehicles, orders, windows, service, time_m, dist_m, first_order_node, leg_factor):
+    """Drive each planned route on the clock, leg by leg, with real traffic.
+
+    Each leg uses the factor for the moment the van actually leaves. That gives
+    honest times even when the solver assumed a different slot. Returns the
+    timed routes, the time each node is left, and any rule the timing breaks
+    (arriving after a window ends, past the shift, over max hours).
+    """
+    timed, leave_at, problems = [], {}, []
+    for v_id, v in enumerate(vehicles):
+        seq, depart = plan["sequences"][v_id], plan["departs"][v_id]
+        used = len(seq) > 2  # more than just start and end
+        legs = []
+        t = depart
+        leave_at[seq[0]] = t
+        if used:
+            for i, j in zip(seq, seq[1:]):
+                factor = leg_factor(i, j, t)
+                drive = round(time_m[i][j] * factor)
+                arrive = t + drive
+                if j >= first_order_node:
+                    tw_start = windows[j - first_order_node][0]
+                    begin = max(arrive, tw_start)  # wait if early
+                    t = begin + service[j]
+                else:
+                    begin = t = arrive
+                legs.append({"from": i, "to": j, "factor": factor, "drive_s": drive,
+                             "km": dist_m[i][j] / 1000, "arrival": begin})
+                leave_at[j] = t
+
+        finish = t if used else depart
+        shift_end = hhmm_to_seconds(v["shift_end"])
+        max_work = max_work_seconds(v)
+        for leg in legs:
+            j = leg["to"]
             if j >= first_order_node:
                 o = orders[j - first_order_node]
-                load += int(o["quantity"])
-                lat, lng = float(o["lat"]), float(o["lng"])
-                stops.append({
-                    "order_id": o["order_id"],
-                    "customer": o["customer"],
-                    "arrival": seconds_to_hhmm(solution.Value(time_dim.CumulVar(next_index))),
-                    "window": windows[j - first_order_node][2],
-                    # Planned deadline after the buffer (None if no window end).
-                    "latest": (seconds_to_hhmm(windows[j - first_order_node][1])
-                               if windows[j - first_order_node][1] < DAY_SECONDS else None),
-                    "quantity": int(o["quantity"]),
-                    "unload_min": service[j] // 60,
-                    "google_maps": google_maps_link(lat, lng),
-                    "waze": waze_link(lat, lng),
-                })
-            index = next_index
-        back = solution.Value(time_dim.CumulVar(index))
+                real_end = order_window(o)[1]
+                if leg["arrival"] > real_end:
+                    problems.append(f"{v['name']}: arrives {seconds_to_hhmm(leg['arrival'])} at "
+                                    f"{o['customer']}, after its window ends ({seconds_to_hhmm(real_end)})")
+        if used and finish > shift_end:
+            problems.append(f"{v['name']}: reaches its end point at {seconds_to_hhmm(finish)}, "
+                            f"after its shift ends ({v['shift_end']})")
+        if used and max_work is not None and finish - depart > max_work:
+            problems.append(f"{v['name']}: works {(finish - depart) / 3600:.1f} h, "
+                            f"over its max of {max_work / 3600:g} h")
+        timed.append({"used": used, "depart": depart, "finish": finish, "legs": legs})
+    return timed, leave_at, problems
 
-        used = len(stops) > 0
-        if not used:
-            # An unused van's route is OR-Tools' empty "start -> end" hop. It
-            # doesn't actually drive, so zero everything BEFORE the cost sum.
-            km, drive_s = 0.0, 0
-        shift_s = (back - depart) if used else 0
-        cost = (km * float(v["cost_per_km"])
-                + shift_s / 3600 * float(v["driver_cost_per_hour"])
-                + (float(v["fixed_cost"]) if used else 0))
+
+def _first_guess(vehicles, windows, service, starts, first_order_node):
+    """Round 1 guess of when the van leaves each node, used to pick traffic slots.
+
+    Van start points: shift start. Orders: the middle of their window (blank
+    sides replaced by the earliest shift start / latest shift end), plus the
+    unloading time. Later rounds replace these with the real times.
+    """
+    day_start = min(hhmm_to_seconds(v["shift_start"]) for v in vehicles)
+    day_end = max(hhmm_to_seconds(v["shift_end"]) for v in vehicles)
+    guess = {s: hhmm_to_seconds(v["shift_start"]) for s, v in zip(starts, vehicles)}
+    for k, (tw_start, tw_end, _label) in enumerate(windows):
+        lo, hi = max(tw_start, day_start), min(tw_end, day_end)
+        guess[first_order_node + k] = (lo + hi) // 2 + service[first_order_node + k]
+    return guess
+
+
+def best_round(rounds):
+    """The round whose RE-TIMED plan is best, which is not always the last one.
+
+    Fewest broken rules (late stops, shift or max hours overruns) first, then
+    fewest skipped orders, then lowest cost. If still tied, prefer a settled
+    round (the solver planned it with the right times), then the earliest.
+    """
+    return min(rounds, key=lambda r: (len(r["problems"]), len(r["skipped_nodes"]), r["cost"],
+                                      not r["settled"]))
+
+
+# With traffic, the solver plans in rounds. It stops early once the times
+# settle; this is the most rounds it will try.
+MAX_TRAFFIC_ROUNDS = 4
+
+
+def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNLOAD_MIN,
+          safety_buffer_min=DEFAULT_SAFETY_BUFFER_MIN, traffic=None):
+    """Plan the day.
+
+    traffic: a TrafficTable (see traffic.py), or None for plain OSRM times.
+
+    How traffic works. OR-Tools needs ONE fixed travel time per pair of
+    places, but traffic depends on WHEN the van drives, which the solver is
+    still deciding. So we plan in rounds:
+      1. Guess when the van leaves each place, and pick each leg's factor
+         from that time slot.
+      2. Solve with those fixed times.
+      3. Re-time the plan leg by leg with the factor for when the van really
+         leaves. If every leg got the factor it was planned with, the times
+         have settled: stop.
+      4. Otherwise use the real leaving times as the next round's guesses.
+    If it never settles, keep the round whose RE-TIMED plan is best: fewest
+    broken rules, then fewest skipped orders, then lowest cost.
+    """
+    buffer_s = safety_buffer_min * 60
+    # pandas gives numpy numbers; OR-Tools wants plain Python ones, so convert.
+    orders = orders.to_dict("records")
+    vehicles = vehicles.to_dict("records")
+    num_vehicles = len(vehicles)
+
+    # ---- 1. Lay out the nodes -------------------------------------------
+    # Node numbers: [van starts] + [van ends] + [orders].
+    # Each node has a location, a demand (boxes), a service time (seconds)
+    # and an area (for traffic factors).
+    locations, demands, service = [], [], []
+    for v in vehicles:
+        locations.append((float(v["start_lat"]), float(v["start_lng"])))
+    for v in vehicles:
+        locations.append((float(v["end_lat"]), float(v["end_lng"])))
+    demands += [0] * (2 * num_vehicles)
+    service += [0] * (2 * num_vehicles)
+    areas = [area_of(*loc) for loc in locations]
+
+    first_order_node = 2 * num_vehicles
+    for o in orders:
+        locations.append((float(o["lat"]), float(o["lng"])))
+        demands.append(int(o["quantity"]))
+        service.append(unload_minutes(o, default_unload_min) * 60)
+        # The order's own area wins; otherwise the nearest area centre.
+        raw_area = o.get("area")
+        areas.append(area_of(*locations[-1]) if pd.isna(raw_area) else normalise_area(raw_area))
+
+    starts = list(range(num_vehicles))
+    ends = list(range(num_vehicles, 2 * num_vehicles))
+    windows = [planning_window(o, buffer_s) for o in orders]
+    n = len(locations)
+
+    # ---- 2. Travel times and distances (one OSRM call) --------------------
+    time_m, dist_m = get_travel_matrix(locations)
+
+    def leg_factor(i, j, t):
+        """Traffic factor for driving i -> j, leaving at t."""
+        return 1.0 if traffic is None else traffic.leg_factor(areas[i], areas[j], t)
+
+    # ---- 3. Plan in rounds ------------------------------------------------
+    leave_guess = _first_guess(vehicles, windows, service, starts, first_order_node)
+    rounds = []
+    for round_no in range(1, (MAX_TRAFFIC_ROUNDS if traffic else 1) + 1):
+        # Each leg's factor comes from when we think the van leaves its start.
+        planned_f = [[leg_factor(i, j, leave_guess.get(i, 0)) for j in range(n)] for i in range(n)]
+        travel = [[round(time_m[i][j] * planned_f[i][j]) for j in range(n)] for i in range(n)]
+        plan = _route_once(travel, dist_m, demands, service, windows, vehicles, starts, ends,
+                           first_order_node, time_limit_seconds)
+        if plan is None:
+            break  # no plan this round, so no real times to improve the guess with
+
+        timed, leave_at, problems = _retime(plan, vehicles, orders, windows, service,
+                                            time_m, dist_m, first_order_node, leg_factor)
+        settled = all(leg["factor"] == planned_f[leg["from"]][leg["to"]]
+                      for r in timed for leg in r["legs"])
+        visited = {leg["to"] for r in timed for leg in r["legs"]}
+        skipped_nodes = [first_order_node + k for k in range(len(orders))
+                         if first_order_node + k not in visited]
+        cost = sum(_route_cost(r, v) for r, v in zip(timed, vehicles))
+        rounds.append({"round": round_no, "plan": plan, "timed": timed, "problems": problems,
+                       "skipped_nodes": skipped_nodes, "settled": settled, "cost": cost,
+                       "travel": travel})
+        if settled:
+            break
+        leave_guess.update(leave_at)
+
+    if not rounds:
+        return {"ok": False, "message": "No feasible plan found. Check capacities, time windows and shifts."}
+
+    best = best_round(rounds)
+
+    # ---- 4. Build the report from the best round ---------------------------
+    routes = []
+    for v_id, v in enumerate(vehicles):
+        r = best["timed"][v_id]
+        stops, load = [], 0
+        for leg in r["legs"]:
+            j = leg["to"]
+            if j < first_order_node:
+                continue
+            o = orders[j - first_order_node]
+            load += int(o["quantity"])
+            lat, lng = float(o["lat"]), float(o["lng"])
+            w = windows[j - first_order_node]
+            stops.append({
+                "order_id": o["order_id"],
+                "customer": o["customer"],
+                "area": areas[j],
+                "arrival": seconds_to_hhmm(leg["arrival"]),
+                "window": w[2],
+                # Planned deadline after the buffer (None if no window end).
+                "latest": seconds_to_hhmm(w[1]) if w[1] < DAY_SECONDS else None,
+                "quantity": int(o["quantity"]),
+                "unload_min": service[j] // 60,
+                "drive_min": leg["drive_s"] / 60,
+                "traffic_factor": leg["factor"],
+                "google_maps": google_maps_link(lat, lng),
+                "waze": waze_link(lat, lng),
+            })
+        end_leg = r["legs"][-1] if r["used"] else None
         routes.append({
             "vehicle_id": v["vehicle_id"],
             "name": v["name"],
-            "used": used,
-            "depart": seconds_to_hhmm(depart) if used else None,
-            "return": seconds_to_hhmm(back) if used else None,
+            "used": r["used"],
+            "depart": seconds_to_hhmm(r["depart"]) if r["used"] else None,
+            "return": seconds_to_hhmm(r["finish"]) if r["used"] else None,
+            "end_leg": ({"drive_min": end_leg["drive_s"] / 60, "traffic_factor": end_leg["factor"]}
+                        if end_leg else None),
             "stops": stops,
             "load": load,
             "capacity": int(v["capacity"]),
             "max_hours": (max_work_seconds(v) / 3600) if max_work_seconds(v) else None,
-            "km": km,
-            "drive_min": drive_s / 60,
-            "shift_min": shift_s / 60,
-            "cost": round(cost),
+            "km": sum(leg["km"] for leg in r["legs"]),
+            "drive_min": sum(leg["drive_s"] for leg in r["legs"]) / 60,
+            "shift_min": (r["finish"] - r["depart"]) / 60,
+            "cost": round(_route_cost(r, v)),
         })
 
-    # A skipped order's "next" points back at itself.
     skipped = []
-    for k, o in enumerate(orders):
-        index = manager.NodeToIndex(first_order_node + k)
-        if solution.Value(routing.NextVar(index)) == index:
-            reason, detail = explain_skipped(
-                o, first_order_node + k, vehicles, routes, time_m, service, starts, ends, buffer_s
-            )
-            skipped.append({
-                "order_id": o["order_id"],
-                "customer": o["customer"],
-                "quantity": int(o["quantity"]),
-                "window": windows[k][2],
-                "reason": reason,
-                "detail": detail,
-            })
+    for node in best["skipped_nodes"]:
+        k = node - first_order_node
+        o = orders[k]
+        # Explain with the travel times the winning round planned with.
+        reason, detail = explain_skipped(o, node, vehicles, routes, best["travel"], service,
+                                         starts, ends, buffer_s)
+        skipped.append({
+            "order_id": o["order_id"],
+            "customer": o["customer"],
+            "quantity": int(o["quantity"]),
+            "window": windows[k][2],
+            "reason": reason,
+            "detail": detail,
+        })
 
     return {
         "ok": True,
         "routes": routes,
         "skipped": skipped,
+        # Rules the re-timed plan breaks (e.g. late at a stop). Empty is good.
+        "warnings": best["problems"],
+        "traffic": {
+            "enabled": traffic is not None,
+            "day_type": traffic.day_type if traffic is not None else None,
+            "used_round": best["round"],
+            "settled": best["settled"],
+            "rounds": [{"round": r["round"], "settled": r["settled"], "problems": len(r["problems"]),
+                        "skipped": len(r["skipped_nodes"]), "cost": round(r["cost"])} for r in rounds],
+        },
         "total_km": sum(r["km"] for r in routes),
         "total_drive_min": sum(r["drive_min"] for r in routes),
         "total_shift_min": sum(r["shift_min"] for r in routes),
         "total_cost": sum(r["cost"] for r in routes),
         # The solver's internal score (hundredths of a rupiah, drop penalties
         # included). For tests and debugging only; never show it in the UI.
-        "solver_objective": solution.ObjectiveValue(),
+        "solver_objective": best["plan"]["objective"],
     }
+
+
+def _route_cost(timed_route, v):
+    """Rupiah cost of one re-timed route: km + driver time + fixed cost.
+
+    An unused van has no legs and costs nothing (it doesn't drive).
+    """
+    if not timed_route["used"]:
+        return 0.0
+    km = sum(leg["km"] for leg in timed_route["legs"])
+    hours = (timed_route["finish"] - timed_route["depart"]) / 3600
+    return km * float(v["cost_per_km"]) + hours * float(v["driver_cost_per_hour"]) + float(v["fixed_cost"])

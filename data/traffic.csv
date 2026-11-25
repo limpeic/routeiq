@@ -1,0 +1,15 @@
+# TRAFFIC FACTORS: PLACEHOLDER GUESSES, NOT MEASURED. Calibrate before trusting them.
+# OSRM drives at roughly 55 to 60 km/h with no traffic; Jakarta is much slower.
+# A factor of 3.0 means a 10 minute OSRM drive is planned as 30 minutes.
+# Columns: area (Pusat, Utara, Barat, Selatan, Timur, or "all"), day_type
+# (weekday or weekend), from and to (HH:MM, "to" may be 24:00), factor.
+# A row for a specific area beats an "all" row. Times with no row use 1.0.
+area,day_type,from,to,factor
+all,weekday,00:00,06:00,1.3
+all,weekday,06:00,10:00,3.0
+all,weekday,10:00,16:00,2.0
+all,weekday,16:00,20:00,3.0
+all,weekday,20:00,24:00,1.3
+all,weekend,00:00,08:00,1.3
+all,weekend,08:00,20:00,1.6
+all,weekend,20:00,24:00,1.3
