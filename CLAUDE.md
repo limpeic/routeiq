@@ -95,6 +95,20 @@ Always report cost, time and distance regardless of objective.
    - "hourly_fixed": paid from shift start to return; the van leaves at shift start.
    - "daily": a fixed cost when the van is used; the van leaves at shift start, plus a small tie-breaker cost on finish time so it prefers finishing early.
 
+- [ ] 10. Optional "include" column in orders.csv: blank or yes = include, no = leave out of today's plan. Excluded orders are listed separately in the output as "Not planned today", not as skipped.
+- [ ] 11. Optional "priority" column in orders.csv: blank or "must" = current huge drop penalty, "flexible" = a smaller penalty that is still far above any route cost, so flexible orders are only dropped before must orders when something has to be dropped. Skipped flexible orders should say so in the output. Add a test where the vans are too full and a flexible order gets dropped instead of a must order.
+
+## Courier feature (later, build step 6)
+
+Notes only. Don't build any of this yet.
+
+- Courier settings: base fee, fee per km, max boxes per courier order, and a busy-time factor table (by day type and time slot, like traffic factors).
+- Estimated fee per order = (base + per km x distance from start point) x busy-time factor. Optional "courier_fee" column in orders.csv overrides the estimate for that order.
+- Optional "allow_courier" column per order. Only orders with allow_courier = yes and boxes <= max boxes can go by courier.
+- For courier-allowed orders, the drop penalty equals the estimated courier fee, so the solver picks van or courier by cost.
+- After booking, the owner or driver enters the actual fee in the app. Reports show estimated vs actual, and the app suggests adjusting the base fee, per km rate or busy-time factors when actual fees are consistently different.
+- UI rule: penalties are internal solver values and are never shown to drivers or owners. For courier-allowed orders, show the fee as "Courier cost" and include it in the totals. Never use the word "penalty" in the UI.
+
 ## Deferred (do not build yet)
 
 - Overtime pay past shift end (a separate idea, not part of step 2 item 9)
