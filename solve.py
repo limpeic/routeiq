@@ -95,6 +95,8 @@ def main():
                   f"{rd['problems']} problems, {rd['skipped']} skipped, cost {rupiah(rd['cost'])}{used}")
         if not t["settled"]:
             print(f"  Times did not settle in {len(t['rounds'])} rounds; using the best re-timed round.")
+    if not (result["skipped"] or result["not_planned"] or any(r["stops"] for r in result["routes"])):
+        print("No orders to plan today.")
     for r in result["routes"]:
         print("=" * 72)
         if not r["used"]:
