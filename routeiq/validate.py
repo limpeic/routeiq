@@ -80,10 +80,23 @@ def _missing_columns(table, required):
     return [c for c in required if c not in table.columns]
 
 
+class InputProblems(ValueError):
+    """A ValueError that also carries the problems as a list.
+
+    It is still a ValueError, so code that catches ValueError (the CLI) keeps
+    working, while the web API can send .problems back as a JSON list.
+    """
+
+    def __init__(self, kind, problems):
+        self.kind, self.problems = kind, list(problems)
+        lines = "\n".join(f"  - {p}" for p in self.problems)
+        super().__init__(f"{len(self.problems)} problem{'s' if len(self.problems) > 1 else ''} "
+                         f"in the {kind}:\n{lines}")
+
+
 def _raise(kind, problems):
     if problems:
-        lines = "\n".join(f"  - {p}" for p in problems)
-        raise ValueError(f"{len(problems)} problem{'s' if len(problems) > 1 else ''} in the {kind}:\n{lines}")
+        raise InputProblems(kind, problems)
 
 
 def _duplicates(problems, table, column, kind):

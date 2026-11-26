@@ -21,6 +21,8 @@ python3 -m venv .venv
 ```
 
 - Plan routes: `.venv/bin/python solve.py` (options: `--orders`, `--vehicles`, `--time-limit`, `--date YYYY-MM-DD`, `--traffic`, `--no-traffic`, `--at-risk-pct`, `--maybe-pct`, `--objective`, `--balance`)
+- Web API (local): `.venv/bin/uvicorn routeiq.api:app --reload`, then http://127.0.0.1:8000/docs lists and tries every endpoint.
+- Measure planning times: `.venv/bin/python tests/measure_times.py` (not a check).
 - **Quick checks (everyday use, while working):** `.venv/bin/python tests/run_all.py --quick` (about 2 min, offline). Skips the slow checks in `SLOW_CHECKS` (`check_scale`, `check_objectives`, `check_integration`, `check_priority`, `check_fastest`).
 - **Full checks:** `.venv/bin/python tests/run_all.py` (about 11 min, offline). Run before committing any change to the solver, travel times, traffic or objectives (the slow checks cover big days and the four objectives), and before pushing. Quick is enough for UI, API wiring, docs and test-only changes.
 - One check: `.venv/bin/python tests/run_all.py pay` or `.venv/bin/python tests/check_pay.py`.
@@ -62,6 +64,8 @@ Internal steering costs (all pay modes, never in reported costs; `settings.py`):
 Input validation (`routeiq/validate.py`): `solve()` first checks the orders and vehicles and raises one ValueError listing every problem (missing or non-number coordinates, points outside Greater Jakarta with a hint when lat and lng look swapped, duplicate IDs, boxes not a whole number above 0, bad times, missing columns, no vans). Load files with `load_orders()` / `load_vehicles()`, which give clear messages for empty or missing files. A header-only orders file is valid: nothing to plan. The CLI prints "Cannot plan: ..." or "Travel times unavailable: ..." and exits, never a traceback.
 
 Careful traffic rounds: on big days the rounds often don't settle and each round can be late at a different stop. After a round breaks a rule, later rounds plan that deadline earlier (overrun + `ROUND_MARGIN_S`, 5 min) and switch to careful mode: each drive uses the heaviest factor within `CAREFUL_WINDOW_S` (30 min) of its guessed leaving time. A careful round that breaks no rule is accepted. Results include exact `arrival_s`, `depart_s` and `return_s` (seconds after midnight) next to the rounded HH:MM.
+
+Web API (`routeiq/api.py`, FastAPI): `GET /api/health`; `POST /api/plan` with `{"orders": [...], "vehicles": [...], "options": {...}}` (rows as JSON objects with the CSV column names). Options: `objective`, `balance`, `date` (YYYY-MM-DD, default today), `traffic` (true/false, default true, uses `data/traffic.csv`), `safety_buffer_min`, `default_unload_min`, `time_limit_seconds` (1 to `MAX_TIME_LIMIT_SECONDS`, default 5), `at_risk_pct`, `maybe_pct`; unknown names are refused. Answers: 200 = exactly `solve()`'s result; 400 `{"error": "invalid_input" | "invalid_request", "problems": [...]}` (input problems come from `validate.InputProblems`, a ValueError carrying the list); 422 `no_plan`; 503 `travel_unavailable`. The plan endpoint is a plain `def`, so FastAPI runs it on a worker thread and long plans don't block other requests.
 
 Run all checks after any change to the travel or solver code.
 
@@ -147,7 +151,7 @@ Always report cost, time and distance regardless of objective.
 ### Step 4 checklist (one at a time; tests first, commit, then wait for Lim's OK)
 
 - [x] 0. Fastest two-pass fix (decision F)
-- [ ] 1. FastAPI `POST /api/plan` (JSON orders, vans, options) and `GET /api/health`. Bad input: 400 with the list of problems. Travel failures: 503.
+- [x] 1. FastAPI `POST /api/plan` (JSON orders, vans, options) and `GET /api/health`. Bad input: 400 with the list of problems. Travel failures: 503.
 - [ ] 2. Upload endpoint for CSV and Excel (with the two Excel traps), plus blank template downloads
 - [ ] 3. Save each plan in SQLite (`GET /api/plans`, `GET /api/plans/{id}`)
 - [ ] 4. Road-shaped route lines from OSRM, with offline replay
