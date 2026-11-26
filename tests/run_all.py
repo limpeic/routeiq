@@ -1,6 +1,7 @@
 """Run every check and report which passed.
 
-Run:  .venv/bin/python tests/run_all.py            (all checks, offline)
+Run:  .venv/bin/python tests/run_all.py            (all checks, offline, ~6 min)
+      .venv/bin/python tests/run_all.py --quick    (skip the slow ones, ~4 min)
       .venv/bin/python tests/run_all.py pay hours  (only check_pay and check_hours)
 
 Each tests/check_*.py runs as its own program, one after another. "plans" is
@@ -17,11 +18,17 @@ from pathlib import Path
 import helpers  # sets the offline travel mode, inherited by each check
 
 TESTS = Path(__file__).resolve().parent
+# Skipped by --quick: the checks that take minutes (big days, many solves).
+SLOW_CHECKS = {"check_scale", "check_objectives"}
 
 
 def main():
-    wanted = sys.argv[1:]
+    args = sys.argv[1:]
+    quick = "--quick" in args
+    wanted = [a for a in args if a != "--quick"]
     checks = sorted(TESTS.glob("check_*.py"))
+    skipped = sorted(c.stem for c in checks if c.stem in SLOW_CHECKS) if quick else []
+    checks = [c for c in checks if c.stem not in skipped]
     if wanted:
         checks = [c for c in checks if c.stem.removeprefix("check_") in wanted]
         if not checks:
@@ -52,6 +59,9 @@ def main():
         print(f"{len(failed)} of {len(checks)} checks FAILED ({total:.0f}s): {', '.join(failed)}")
         sys.exit(1)
     print(f"All {len(checks)} checks passed ({total:.0f}s)")
+    if skipped:
+        print(f"Quick mode: skipped {', '.join(skipped)}. Run without --quick before committing "
+              f"solver, travel or objective changes.")
 
 
 if __name__ == "__main__":

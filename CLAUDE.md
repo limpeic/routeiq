@@ -20,7 +20,9 @@ python3 -m venv .venv
 ```
 
 - Plan routes: `.venv/bin/python solve.py` (options: `--orders`, `--vehicles`, `--time-limit`, `--date YYYY-MM-DD`, `--traffic`, `--no-traffic`, `--at-risk-pct`, `--maybe-pct`, `--objective`, `--balance`)
-- **Run every check (do this after any change):** `.venv/bin/python tests/run_all.py` (about 6 min, offline). One check: `.venv/bin/python tests/run_all.py pay` or `.venv/bin/python tests/check_pay.py`.
+- **Quick checks (everyday use, while working):** `.venv/bin/python tests/run_all.py --quick` (about 4 min, offline). Skips the slow checks in `SLOW_CHECKS` (`check_scale`, `check_objectives`).
+- **Full checks:** `.venv/bin/python tests/run_all.py` (about 6 min, offline). Run before committing any change to the solver, travel times, traffic or objectives (the slow checks cover big days and the four objectives), and before pushing. Quick is enough for UI, API wiring, docs and test-only changes.
+- One check: `.venv/bin/python tests/run_all.py pay` or `.venv/bin/python tests/check_pay.py`.
 
 ### Testing
 
