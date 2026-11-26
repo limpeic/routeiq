@@ -9,6 +9,10 @@ Endpoints:
     GET  /api/health   is the server up?
     GET  /api/options  the objectives (labels, default, waiting messages) and option defaults
     POST /api/plan     plan a day from JSON orders, vehicles and options
+    POST /api/plan/upload        the same from files: orders_file (CSV or Excel),
+                                 vehicles_file (optional if the orders workbook
+                                 has a "vehicles" sheet), options (JSON text)
+    GET  /api/templates/orders.csv, vehicles.csv, routeiq.xlsx   blank templates
 
 How FastAPI works, briefly: `app = FastAPI()` is the web application. A
 decorator like `@app.get("/api/health")` above a function says "when a
@@ -18,28 +22,32 @@ returns as JSON". Errors are turned into JSON answers by the
 
 Answers from POST /api/plan:
     200  the plan: exactly what solve() returns, as JSON
-    400  {"error": "invalid_input" | "invalid_request", "problems": [...]}
+    400  {"error": "invalid_input" | "invalid_request" | "invalid_file", "problems": [...]}
          something in the request needs fixing; every problem is listed
+    413  {"error": "file_too_big", "problems": [...]}   an uploaded file over MAX_UPLOAD_BYTES
+A plan (200) also has "input_warnings": things worth checking in the input that
+didn't stop planning, e.g. a phone number that lost its leading 0.
     422  {"error": "no_plan", "message": ...}   no plan exists at all
     503  {"error": "travel_unavailable", "message": ...}   OSRM is down or slow
 """
 
 import datetime
-import math
+import io
+import json
 from pathlib import Path
 
-import pandas as pd
-from fastapi import Body, FastAPI, Request
+from fastapi import Body, FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
-from routeiq.orders import TEXT_COLUMNS
+from routeiq.files import (ORDER_TEMPLATE, VEHICLE_TEMPLATE, FileProblems, clean_records, read_spreadsheet,
+                           workbook_has_sheet)
 from routeiq.settings import (AT_RISK_TRAFFIC_WORSE_PCT, DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
                               MAYBE_TRAFFIC_LIGHTER_PCT)
 from routeiq.solver import DEFAULT_BALANCE, OBJECTIVES, solve
 from routeiq.traffic import TrafficTable
 from routeiq.travel import TravelMatrixError
-from routeiq.validate import ORDER_COLUMNS, VEHICLE_COLUMNS, InputProblems
+from routeiq.validate import InputProblems
 
 ROOT = Path(__file__).resolve().parent.parent
 TRAFFIC_TABLE = ROOT / "data" / "traffic.csv"
@@ -48,7 +56,9 @@ TRAFFIC_TABLE = ROOT / "data" / "traffic.csv"
 # several runs: traffic rounds, fastest's two passes, balanced's references).
 MAX_TIME_LIMIT_SECONDS = 30
 DEFAULT_TIME_LIMIT_SECONDS = 5
-VEHICLE_TEXT_COLUMNS = ["vehicle_id", "name", "pay_mode"]
+# Uploaded files bigger than this are refused (an orders file for a busy day
+# is well under 1 MB).
+MAX_UPLOAD_BYTES = 5_000_000
 
 app = FastAPI(title="RouteIQ", version="0.1.0",
               description="Delivery route planning for Jakarta businesses.")
@@ -66,6 +76,23 @@ class BadRequest(Exception):
 @app.exception_handler(InputProblems)
 def _input_problems(request: Request, exc: InputProblems):
     return JSONResponse(status_code=400, content={"error": "invalid_input", "problems": exc.problems})
+
+
+@app.exception_handler(FileProblems)
+def _file_problems(request: Request, exc: FileProblems):
+    # FileProblems is a kind of InputProblems; FastAPI uses the most specific handler.
+    return JSONResponse(status_code=400, content={"error": "invalid_file", "problems": exc.problems})
+
+
+class FileTooBig(Exception):
+    def __init__(self, name):
+        self.name = name
+
+
+@app.exception_handler(FileTooBig)
+def _file_too_big(request: Request, exc: FileTooBig):
+    return JSONResponse(status_code=413, content={"error": "file_too_big", "problems": [
+        f"{exc.name} is too big (over {MAX_UPLOAD_BYTES // 1_000_000} MB). Is it the right file?"]})
 
 
 @app.exception_handler(BadRequest)
@@ -136,34 +163,87 @@ def plan(payload=Body(None)):
     if problems:
         raise BadRequest(problems)
 
-    orders = table(payload["orders"], ORDER_COLUMNS, TEXT_COLUMNS)
-    vehicles = table(payload["vehicles"], VEHICLE_COLUMNS, VEHICLE_TEXT_COLUMNS)
+    # Rows are cleaned like a file's (Maps links, decimal commas, times, ...).
+    # An empty list still gets the template columns: 0 orders is an empty day.
+    orders = clean_records(payload["orders"], "orders", None if payload["orders"] else ORDER_TEMPLATE)
+    vehicles = clean_records(payload["vehicles"], "vehicles", None if payload["vehicles"] else VEHICLE_TEMPLATE)
+    return _plan(orders, vehicles, options)
+
+
+# A plain `def` again; UploadFile gives the file, Form a text field of the form.
+@app.post("/api/plan/upload")
+def plan_upload(orders_file: UploadFile | None = File(None), vehicles_file: UploadFile | None = File(None),
+                options: str | None = Form(None)):
+    problems = []
+    if orders_file is None:
+        problems.append("orders_file is missing (upload the orders as a .csv or .xlsx file)")
+    try:
+        raw_options = json.loads(options) if options else {}
+    except json.JSONDecodeError:
+        raw_options = {}
+        problems.append('options must be JSON, e.g. {"objective": "cost", "traffic": true}')
+    options, option_problems = read_options(raw_options)
+    problems += option_problems
+    if problems:
+        raise BadRequest(problems)
+
+    orders_name, orders_bytes = orders_file.filename or "orders file", _read(orders_file)
+    orders = read_spreadsheet(orders_name, orders_bytes, "orders")
+    if vehicles_file is not None:
+        vehicles = read_spreadsheet(vehicles_file.filename or "vehicles file", _read(vehicles_file), "vehicles")
+    elif workbook_has_sheet(orders_name, orders_bytes, "vehicles"):
+        vehicles = read_spreadsheet(orders_name, orders_bytes, "vehicles")   # one workbook, two sheets
+    else:
+        raise BadRequest(["vehicles_file is missing (upload the vans as a .csv or .xlsx file, "
+                          "or add a sheet named vehicles to the orders workbook)"])
+    for frame, template in ((orders, ORDER_TEMPLATE), (vehicles, VEHICLE_TEMPLATE)):
+        if frame.columns.empty:          # a file with only empty rows
+            for column in template:
+                frame[column] = []
+    return _plan(orders, vehicles, options)
+
+
+@app.get("/api/templates/{name}")
+def template(name: str):
+    """Blank templates: just the header row(s), ready to fill in."""
+    if name in ("orders.csv", "vehicles.csv"):
+        columns = ORDER_TEMPLATE if name == "orders.csv" else VEHICLE_TEMPLATE
+        return Response(",".join(columns) + "\n", media_type="text/csv",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    if name == "routeiq.xlsx":
+        from openpyxl import Workbook
+        book = Workbook()
+        book.active.title = "orders"
+        book.active.append(ORDER_TEMPLATE)
+        book.create_sheet("vehicles").append(VEHICLE_TEMPLATE)
+        out = io.BytesIO()
+        book.save(out)
+        return Response(out.getvalue(),
+                        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    return JSONResponse(status_code=404, content={"error": "not_found", "problems": [
+        f"no template {name!r}; there are orders.csv, vehicles.csv and routeiq.xlsx"]})
+
+
+# ---- Helpers ---------------------------------------------------------------
+
+def _plan(orders, vehicles, options):
+    """Plan with checked options; the plan gets the input warnings added."""
     date, use_traffic = options.pop("date"), options.pop("traffic")  # not solve() parameters
     traffic = TrafficTable.from_csv(TRAFFIC_TABLE, date) if use_traffic else None
     result = solve(orders, vehicles, traffic=traffic, **options)  # InputProblems -> 400 (above)
     if not result["ok"]:
         return JSONResponse(status_code=422, content={"error": "no_plan", "message": result["message"]})
+    result["input_warnings"] = orders.attrs.get("warnings", []) + vehicles.attrs.get("warnings", [])
     return result
 
 
-# ---- Helpers ---------------------------------------------------------------
-
-def table(rows, columns, text_columns):
-    """JSON rows -> the DataFrame solve() expects.
-
-    Text columns stay text (an ID like 7 becomes "7", like load_orders()
-    does for files). An empty list still gets the column names, so 0 orders
-    is a valid (empty) day rather than "missing columns".
-    """
-    frame = pd.DataFrame(rows) if rows else pd.DataFrame(columns=columns)
-    for column in text_columns:
-        if column in frame.columns:
-            frame[column] = frame[column].map(lambda v: None if _blank(v) else str(v)).astype(object)
-    return frame
-
-
-def _blank(value):
-    return value is None or (isinstance(value, float) and math.isnan(value))
+def _read(upload):
+    """An uploaded file's bytes, refusing files over MAX_UPLOAD_BYTES."""
+    content = upload.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise FileTooBig(upload.filename or "the file")
+    return content
 
 
 def _whole(value, low, high):

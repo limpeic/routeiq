@@ -2,8 +2,11 @@
 
 Use load_orders() instead of a bare pd.read_csv(): pandas guesses column types,
 and it would read a phone number like 08120000101 as the number 8120000101,
-silently dropping the leading 0. Text columns are read as text here.
+silently dropping the leading 0. Text columns are read as text here. Files
+can be CSV or Excel; see routeiq/files.py for everything the reader copes with.
 """
+
+from pathlib import Path
 
 import pandas as pd
 
@@ -14,23 +17,30 @@ TEXT_COLUMNS = ["order_id", "customer", "area", "include", "priority", "contact_
 DETAIL_COLUMNS = ["contact_name", "phone", "items", "notes"]
 
 
-def read_table(path, kind, **options):
-    """pd.read_csv with clear messages for a missing or completely empty file."""
-    try:
-        return pd.read_csv(path, **options)
-    except FileNotFoundError:
-        raise ValueError(f"The {kind} file {path} does not exist") from None
-    except pd.errors.EmptyDataError:
+def _load(path, kind):
+    """Read an orders or vehicles file (CSV or Excel) with routeiq.files.
+
+    Warnings found while reading (e.g. a phone that lost its leading 0) are
+    in the returned table's .attrs["warnings"].
+    """
+    from routeiq.files import read_spreadsheet  # here: files imports validate, which imports this module
+
+    path = Path(path)
+    if not path.exists():
+        raise ValueError(f"The {kind} file {path} does not exist")
+    content = path.read_bytes()
+    if not content.strip():
         raise ValueError(f"The {kind} file {path} is empty: it needs at least a header row "
-                         f"(see data/{kind}.csv for the columns)") from None
+                         f"(see data/{kind}.csv for the columns)")
+    return read_spreadsheet(path.name, content, kind)
 
 
 def load_orders(path):
-    return read_table(path, "orders", dtype={c: str for c in TEXT_COLUMNS})
+    return _load(path, "orders")
 
 
 def load_vehicles(path):
-    return read_table(path, "vehicles", dtype={"vehicle_id": str, "name": str, "pay_mode": str})
+    return _load(path, "vehicles")
 
 
 def stop_details(order):

@@ -85,6 +85,11 @@ def main():
     if not result["ok"]:
         sys.exit(result["message"])
 
+    input_warnings = orders.attrs.get("warnings", []) + vehicles.attrs.get("warnings", [])
+    if input_warnings:
+        print("INPUT WARNINGS (check these in your files):")
+        for w in input_warnings:
+            print(f"  {w}")
     if result["balanced"] is None:
         print(f"Objective: {OBJECTIVE_LABELS[result['objective']]}")
     else:
