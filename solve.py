@@ -91,7 +91,8 @@ def main():
               f"(placeholder guesses, calibrate them)")
         for rd in t["rounds"]:
             used = "  <- used" if rd["round"] == t["used_round"] else ""
-            print(f"  round {rd['round']}: {'settled' if rd['settled'] else 'not settled'}, "
+            careful = " (careful: heaviest traffic within 30 min)" if rd["careful"] else ""
+            print(f"  round {rd['round']}{careful}: {'settled' if rd['settled'] else 'not settled'}, "
                   f"{rd['problems']} problems, {rd['skipped']} skipped, cost {rupiah(rd['cost'])}{used}")
         if not t["settled"]:
             print(f"  Times did not settle in {len(t['rounds'])} rounds; using the best re-timed round.")

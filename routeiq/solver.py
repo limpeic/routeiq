@@ -401,13 +401,15 @@ def unload_minutes(order, default_min):
 
 
 def _route_once(travel, dist_m, demands, service, windows, penalties, weights, makespan_per_s,
-                vehicles, starts, ends, first_order_node, time_limit_seconds):
+                vehicles, starts, ends, first_order_node, time_limit_seconds, cuts=None):
     """Build and solve one OR-Tools model with a fixed travel-time table.
 
     travel[i][j]: seconds to drive from node i to node j (traffic included).
     penalties[k]: points the solver "pays" for skipping order k.
     weights: each van's points per km, per second, etc. (objective_weights).
     makespan_per_s: points per second of the last van's return time (0 = off).
+    cuts: {van index: {"shift": s, "hours": s}} to plan a van's shift end and
+    max hours that many seconds earlier (traffic rounds, see solve()).
     Returns None if no plan exists, otherwise a dict with each van's node
     sequence (start, stops..., end), its departure time, and the objective.
     """
@@ -473,7 +475,9 @@ def _route_once(travel, dist_m, demands, service, windows, penalties, weights, m
 
     # Each van must leave and return within its shift.
     for v_id, v in enumerate(vehicles):
-        shift = (hhmm_to_seconds(v["shift_start"]), hhmm_to_seconds(v["shift_end"]))
+        cut = (cuts or {}).get(v_id, {})
+        shift_start = hhmm_to_seconds(v["shift_start"])
+        shift = (shift_start, max(shift_start, hhmm_to_seconds(v["shift_end"]) - cut.get("shift", 0)))
         if leaves_at_shift_start(v):
             time_dim.CumulVar(routing.Start(v_id)).SetValue(shift[0])
         else:
@@ -484,7 +488,7 @@ def _route_once(travel, dist_m, demands, service, windows, penalties, weights, m
         # for longer than this in total.
         max_work = max_work_seconds(v)
         if max_work is not None:
-            time_dim.SetSpanUpperBoundForVehicle(max_work, v_id)
+            time_dim.SetSpanUpperBoundForVehicle(max(0, max_work - cut.get("hours", 0)), v_id)
         # After solving, push departure as late as possible and return as early
         # as possible, so the reported times don't include pointless waiting.
         routing.AddVariableMaximizedByFinalizer(time_dim.CumulVar(routing.Start(v_id)))
@@ -567,10 +571,14 @@ def _retime(plan, vehicles, orders, windows, service, time_m, dist_m, first_orde
 
     Each leg uses the factor for the moment the van actually leaves. That gives
     honest times even when the solver assumed a different slot. Returns the
-    timed routes, the time each node is left, and any rule the timing breaks
-    (arriving after a window ends, past the shift, over max hours).
+    timed routes, the time each node is left, any rule the timing breaks
+    (arriving after a window ends, past the shift, over max hours) as text,
+    and by how many seconds each was broken.
     """
     timed, leave_at, problems = [], {}, []
+    # How much each rule is broken by, in seconds, for the next traffic round:
+    # late = {order node: s}, shift and hours = {van index: s}.
+    overruns = {"late": {}, "shift": {}, "hours": {}}
     for v_id, v in enumerate(vehicles):
         seq, depart = plan["sequences"][v_id], plan["departs"][v_id]
         used = len(seq) > 2  # more than just start and end
@@ -602,16 +610,19 @@ def _retime(plan, vehicles, orders, windows, service, time_m, dist_m, first_orde
                 o = orders[j - first_order_node]
                 real_end = order_window(o)[1]
                 if leg["arrival"] > real_end:
+                    overruns["late"][j] = leg["arrival"] - real_end
                     problems.append(f"{v['name']}: arrives {seconds_to_hhmm(leg['arrival'])} at "
                                     f"{o['customer']}, after its window ends ({seconds_to_hhmm(real_end)})")
         if used and finish > shift_end:
+            overruns["shift"][v_id] = finish - shift_end
             problems.append(f"{v['name']}: reaches its end point at {seconds_to_hhmm(finish)}, "
                             f"after its shift ends ({v['shift_end']})")
         if used and max_work is not None and finish - depart > max_work:
+            overruns["hours"][v_id] = finish - depart - max_work
             problems.append(f"{v['name']}: works {(finish - depart) / 3600:.1f} h, "
                             f"over its max of {max_work / 3600:g} h")
         timed.append({"used": used, "depart": depart, "finish": finish, "legs": legs})
-    return timed, leave_at, problems
+    return timed, leave_at, problems, overruns
 
 
 def _first_guess(vehicles, windows, service, starts, first_order_node):
@@ -641,6 +652,14 @@ def best_round(rounds):
     return min(rounds, key=lambda r: (len(r["problems"]), len(r["skipped_nodes"]), r["score"],
                                       not r["settled"]))
 
+
+# When a traffic round breaks a rule, the next round plans that deadline
+# earlier by the overrun plus this margin (see plan_in_rounds in solve()).
+ROUND_MARGIN_S = 5 * 60
+# ... and from then on plans every drive with the heaviest traffic factor
+# within this many seconds either side of the guessed leaving time, so a van
+# leaving a bit earlier or later than guessed is not slower than planned.
+CAREFUL_WINDOW_S = 30 * 60
 
 # With traffic, the solver plans in rounds. It stops early once the times
 # settle; this is the most rounds it will try.
@@ -767,18 +786,38 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         """Solve and re-time in rounds (see above). Returns the list of rounds."""
         leave_guess = _first_guess(vehicles, windows, service, starts, first_order_node)
         rounds = []
+        # If a round's re-timed plan breaks a rule (late at a stop, past a
+        # shift, over max hours), the next round plans that deadline earlier
+        # by the overrun plus ROUND_MARGIN_S, so it is more careful exactly
+        # where the last round failed. These add up over the rounds.
+        # Rounds whose guesses keep missing (a different stop late each time)
+        # also switch to CAREFUL mode: each drive is planned with the heaviest
+        # factor within CAREFUL_WINDOW_S of the guessed leaving time. In that
+        # mode a round that breaks no rule is good enough to stop.
+        earlier = {}     # order node -> seconds to plan its deadline earlier
+        cuts = {}        # van index -> {"shift": s, "hours": s}
+        careful = False
+        steps = range(-CAREFUL_WINDOW_S, CAREFUL_WINDOW_S + 1, 5 * 60)
+
+        def planned_factor(i, j, t):
+            if not careful:
+                return leg_factor(i, j, t)
+            return max(leg_factor(i, j, max(0, t + d)) for d in steps)
+
         for round_no in range(1, (MAX_TRAFFIC_ROUNDS if traffic else 1) + 1):
             # Each leg's factor comes from when we think the van leaves its start.
-            planned_f = [[leg_factor(i, j, leave_guess.get(i, 0)) for j in range(n)] for i in range(n)]
+            planned_f = [[planned_factor(i, j, leave_guess.get(i, 0)) for j in range(n)] for i in range(n)]
             travel = [[round(time_m[i][j] * planned_f[i][j]) for j in range(n)] for i in range(n)]
-            plan = _route_once(travel, dist_m, demands, service, windows, penalties, weights,
+            round_windows = [(start, max(start, end - earlier.get(first_order_node + k, 0)), label)
+                             for k, (start, end, label) in enumerate(windows)]
+            plan = _route_once(travel, dist_m, demands, service, round_windows, penalties, weights,
                                makespan_per_s, vehicles, starts, ends, first_order_node,
-                               time_limit_seconds)
+                               time_limit_seconds, cuts)
             if plan is None:
                 break  # no plan this round, so no real times to improve the guess with
 
-            timed, leave_at, problems = _retime(plan, vehicles, orders, windows, service,
-                                                time_m, dist_m, first_order_node, leg_factor)
+            timed, leave_at, problems, overruns = _retime(plan, vehicles, orders, windows, service,
+                                                          time_m, dist_m, first_order_node, leg_factor)
             settled = all(leg["factor"] == planned_f[leg["from"]][leg["to"]]
                           for r in timed for leg in r["legs"])
             visited = {leg["to"] for r in timed for leg in r["legs"]}
@@ -788,10 +827,18 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             rounds.append({"round": round_no, "plan": plan, "timed": timed, "problems": problems,
                            "skipped_nodes": skipped_nodes, "settled": settled, "cost": cost,
                            "score": plan_score(objective, timed, vehicles, balance_ref),
-                           "travel": travel})
-            if settled:
+                           "travel": travel, "careful": careful})
+            if settled or (careful and not problems):
                 break
+            if problems:
+                careful = True
             leave_guess.update(leave_at)
+            for node, late in overruns["late"].items():
+                earlier[node] = earlier.get(node, 0) + late + ROUND_MARGIN_S
+            for rule in ("shift", "hours"):
+                for v_id, over in overruns[rule].items():
+                    cut = cuts.setdefault(v_id, {})
+                    cut[rule] = cut.get(rule, 0) + over + ROUND_MARGIN_S
         return rounds
 
     rounds = plan_in_rounds(leg_factor, penalties)
@@ -807,7 +854,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     # arrives after its real window end (not the buffered one) is at risk.
     late_by = {}  # order node -> seconds late with worse traffic
     if at_risk_worse_pct > 0:
-        worse, _, _ = _retime(best["plan"], vehicles, orders, windows, service, time_m, dist_m,
+        worse, _, _, _ = _retime(best["plan"], vehicles, orders, windows, service, time_m, dist_m,
                               first_order_node, scaled(1 + at_risk_worse_pct / 100))
         for r in worse:
             for leg in r["legs"]:
@@ -933,7 +980,8 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             "day_type": traffic.day_type if traffic is not None else None,
             "used_round": best["round"],
             "settled": best["settled"],
-            "rounds": [{"round": r["round"], "settled": r["settled"], "problems": len(r["problems"]),
+            "rounds": [{"round": r["round"], "settled": r["settled"], "careful": r["careful"],
+                        "problems": len(r["problems"]),
                         "skipped": len(r["skipped_nodes"]), "cost": round(r["cost"])} for r in rounds],
         },
         "total_km": sum(r["km"] for r in routes),
