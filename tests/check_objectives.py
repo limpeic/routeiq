@@ -20,6 +20,7 @@ import routeiq.solver as solver_module
 from routeiq.orders import load_orders
 from routeiq.solver import (DISTANCE_FINISH_PER_S, DISTANCE_POINTS_PER_KM, DISTANCE_WAIT_PER_S,
                             OBJECTIVES, hhmm_to_seconds, solve)
+from helpers import solve  # the real solve(), plus the invariants on every plan
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
@@ -183,6 +184,8 @@ try:
     assert sorted(calls["solve"]) == ["cost", "fastest"] and calls["matrix"] == 1, calls
 finally:
     solver_module.solve, solver_module.get_travel_matrix = real_solve, real_matrix
+helpers.check_plan(reused, early, vehicles)  # real_solve skips the wrapper, so check here
+helpers.check_plan(own, early, vehicles)
 assert reused["balanced"]["reused"] == ["cost", "fastest"] and own["balanced"]["reused"] == []
 assert (reused["total_cost"], reused["last_return"]) == (own["total_cost"], own["last_return"])
 # A reference for the wrong objective is refused.

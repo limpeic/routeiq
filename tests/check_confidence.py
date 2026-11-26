@@ -23,6 +23,7 @@ import pandas as pd
 from routeiq.orders import load_orders
 from routeiq.settings import AT_RISK_TRAFFIC_WORSE_PCT, MAYBE_TRAFFIC_LIGHTER_PCT
 from routeiq.solver import hhmm_to_seconds, seconds_to_hhmm, solve
+from helpers import solve  # the real solve(), plus the invariants on every plan
 from routeiq.travel import get_travel_matrix
 
 ROOT = Path(__file__).resolve().parent.parent

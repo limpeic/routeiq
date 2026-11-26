@@ -853,6 +853,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                 "customer": o["customer"],
                 "area": areas[j],
                 "arrival": seconds_to_hhmm(leg["arrival"]),
+                "arrival_s": leg["arrival"],  # exact, in seconds after midnight
                 "window": w[2],
                 # Planned deadline after the buffer (None if no window end).
                 "latest": seconds_to_hhmm(w[1]) if w[1] < DAY_SECONDS else None,
@@ -882,6 +883,9 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             "used": r["used"],
             "depart": seconds_to_hhmm(r["depart"]) if r["used"] else None,
             "return": seconds_to_hhmm(r["finish"]) if r["used"] else None,
+            # Exact times in seconds after midnight (the HH:MM above are rounded).
+            "depart_s": r["depart"] if r["used"] else None,
+            "return_s": r["finish"] if r["used"] else None,
             "end_leg": ({"drive_min": end_leg["drive_s"] / 60, "traffic_factor": end_leg["factor"]}
                         if end_leg else None),
             "stops": stops,

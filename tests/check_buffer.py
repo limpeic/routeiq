@@ -12,6 +12,7 @@ import pandas as pd
 from routeiq.orders import load_orders
 from routeiq.settings import DEFAULT_SAFETY_BUFFER_MIN
 from routeiq.solver import DAY_SECONDS, hhmm_to_seconds, planning_window, seconds_to_hhmm, solve
+from helpers import solve  # the real solve(), plus the invariants on every plan
 from routeiq.travel import get_travel_matrix
 
 DATA = Path(__file__).resolve().parent.parent / "data"

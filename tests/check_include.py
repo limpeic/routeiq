@@ -17,6 +17,7 @@ import pandas as pd
 
 from routeiq.orders import included, load_orders
 from routeiq.solver import solve
+from helpers import solve  # the real solve(), plus the invariants on every plan
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"

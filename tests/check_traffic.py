@@ -11,6 +11,7 @@ import pandas as pd
 
 from routeiq.orders import load_orders
 from routeiq.solver import best_round, hhmm_to_seconds, order_window, solve
+from helpers import solve  # the real solve(), plus the invariants on every plan
 from routeiq.traffic import TrafficTable, area_of, day_type_of, normalise_area
 from routeiq.travel import get_travel_matrix
 

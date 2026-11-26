@@ -10,6 +10,7 @@ import pandas as pd
 
 from routeiq.orders import load_orders
 from routeiq.solver import hhmm_to_seconds, order_window, solve
+from helpers import solve  # the real solve(), plus the invariants on every plan
 
 # Find data/ relative to this file, so the script works from any folder.
 DATA = Path(__file__).resolve().parent.parent / "data"

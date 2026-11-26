@@ -19,6 +19,7 @@ import pandas as pd
 
 from routeiq.orders import load_orders, priority
 from routeiq.solver import COST_SCALE, drop_penalties, flexible_penalty, solve
+from helpers import solve  # the real solve(), plus the invariants on every plan
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"

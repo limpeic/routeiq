@@ -3,8 +3,10 @@
 Run:  .venv/bin/python tests/run_all.py            (all checks, offline)
       .venv/bin/python tests/run_all.py pay hours  (only check_pay and check_hours)
 
-Each tests/check_*.py runs as its own program, one after another. The exit
-code is 0 only if every check passed, so this can also run in CI later.
+Each tests/check_*.py runs as its own program, one after another. "plans" is
+how many plans in that check also passed the shared invariants
+(helpers.check_plan). The exit code is 0 only if every check passed, so this
+can also run in CI later.
 """
 
 import subprocess
@@ -32,9 +34,11 @@ def main():
         run = subprocess.run([sys.executable, str(check)], cwd=helpers.ROOT,
                              capture_output=True, text=True)
         seconds = time.time() - t0
-        last = (run.stdout.strip().splitlines() or [""])[-1]
+        lines = run.stdout.strip().splitlines()
+        plans = next((line.split()[3] for line in lines if line.startswith("Invariants OK on")), "-")
+        last = ([line for line in lines if not line.startswith("Invariants OK on")] or [""])[-1]
         if run.returncode == 0:
-            print(f"PASS  {check.stem:<20} {seconds:5.1f}s  {last[:90]}")
+            print(f"PASS  {check.stem:<20} {seconds:5.1f}s  {plans:>3} plans  {last[:80]}")
         else:
             failed.append(check.stem)
             print(f"FAIL  {check.stem:<20} {seconds:5.1f}s")

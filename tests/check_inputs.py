@@ -16,6 +16,7 @@ from pathlib import Path
 
 from routeiq.orders import load_orders, load_vehicles
 from routeiq.solver import solve
+from helpers import solve  # the real solve(), plus the invariants on every plan
 from routeiq.validate import validate_orders, validate_vehicles
 
 DATA = helpers.DATA

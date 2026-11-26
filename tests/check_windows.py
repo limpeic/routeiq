@@ -10,6 +10,7 @@ import pandas as pd
 
 from routeiq.orders import load_orders
 from routeiq.solver import hhmm_to_seconds, order_window, solve
+from helpers import solve  # the real solve(), plus the invariants on every plan
 
 DATA = Path(__file__).resolve().parent.parent / "data"
 orders = load_orders(DATA / "orders.csv")
