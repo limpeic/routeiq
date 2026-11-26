@@ -10,6 +10,8 @@ how many plans in that check also passed the shared invariants
 can also run in CI later.
 """
 
+import os
+import shutil
 import subprocess
 import sys
 import time
@@ -34,6 +36,14 @@ def main():
         checks = [c for c in checks if c.stem.removeprefix("check_") in wanted]
         if not checks:
             sys.exit(f"No checks match {wanted}")
+
+    # On a Mac, stay awake until this run ends: a laptop that sleeps halfway
+    # makes every check look slow and fails the time limits in check_scale.
+    # caffeinate -w stops when this program ends. It does not stop macOS from
+    # slowing a run that has no visible terminal (a 26 s check took 15 min),
+    # so run the full checks in a terminal window you can see.
+    if shutil.which("caffeinate"):
+        subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
 
     failed = []
     started = time.time()
