@@ -1,0 +1,4 @@
+vehicle_id,name,capacity,start_lat,start_lng,end_lat,end_lng,shift_start,shift_end,cost_per_km,driver_cost_per_hour,fixed_cost,max_hours,pay_mode,driver_cost_per_day
+SV1,Van 1 (petrol),70,-6.2443,106.798,-6.2443,106.798,07:00,18:00,2500,40000,0,9.0,,
+SV2,Van 2 (EV),70,-6.2443,106.798,-6.2443,106.798,07:00,18:00,900,40000,0,,,
+SV3,Van 3 (petrol),70,-6.2443,106.798,-6.2443,106.798,07:00,18:00,2500,40000,0,9.0,daily,320000.0

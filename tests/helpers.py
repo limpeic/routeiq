@@ -13,7 +13,8 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "data"
+DATA = ROOT / "data"                       # the sample data
+TESTS_DATA = ROOT / "tests" / "data"       # data made for the checks only
 
 # setdefault: a mode set on the command line wins. Subprocesses (the CLI
 # checks) inherit these, so they run offline too.
