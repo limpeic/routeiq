@@ -1,6 +1,6 @@
 """Run every check and report which passed.
 
-Run:  .venv/bin/python tests/run_all.py            (all checks, offline, ~6 min)
+Run:  .venv/bin/python tests/run_all.py            (all checks, offline, ~11 min)
       .venv/bin/python tests/run_all.py --quick    (skip the slow ones, ~2 min)
       .venv/bin/python tests/run_all.py pay hours  (only check_pay and check_hours)
 
@@ -19,7 +19,7 @@ import helpers  # sets the offline travel mode, inherited by each check
 
 TESTS = Path(__file__).resolve().parent
 # Skipped by --quick: the checks that take minutes (big days, many solves).
-SLOW_CHECKS = {"check_scale", "check_objectives", "check_integration", "check_priority"}
+SLOW_CHECKS = {"check_scale", "check_objectives", "check_integration", "check_priority", "check_fastest"}
 
 
 def main():

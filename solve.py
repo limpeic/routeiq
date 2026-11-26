@@ -82,6 +82,12 @@ def main():
         print(f"  cost {b['cost_pct_above_best']:+.1f}% vs lowest cost ({rupiah(b['best_cost'])}), "
               f"last van back {b['finish_pct_above_best']:+.1f}% vs fastest "
               f"({b['best_finish_min']:.0f} min after the first shift start)")
+    f = result["fastest"]
+    if f:
+        kept = "used pass 2's plan" if f["used_pass"] == 2 else "kept pass 1's plan (pass 2 found nothing cheaper)"
+        print(f"Fastest: pass 1 found the last van can be back {f['first_pass_finish_min']:.0f} min after "
+              f"the first shift start (cost {rupiah(f['first_pass_cost'])}); pass 2 looked for the "
+              f"cheapest plan back by then; {kept}")
     print(f"Safety buffer: arrive at least {args.safety_buffer_min} min before each window ends")
     t = result["traffic"]
     if not t["enabled"]:
@@ -90,9 +96,10 @@ def main():
         print(f"Traffic: {args.date:%a %d %b %Y} ({t['day_type']}), factors from {args.traffic} "
               f"(placeholder guesses, calibrate them)")
         for rd in t["rounds"]:
-            used = "  <- used" if rd["round"] == t["used_round"] else ""
+            used = "  <- used" if (rd["pass"], rd["round"]) == (t["used_pass"], t["used_round"]) else ""
             careful = " (careful: heaviest traffic within 30 min)" if rd["careful"] else ""
-            print(f"  round {rd['round']}{careful}: {'settled' if rd['settled'] else 'not settled'}, "
+            which = f"pass {rd['pass']} round" if result["fastest"] else "round"
+            print(f"  {which} {rd['round']}{careful}: {'settled' if rd['settled'] else 'not settled'}, "
                   f"{rd['problems']} problems, {rd['skipped']} skipped, cost {rupiah(rd['cost'])}{used}")
         if not t["settled"]:
             print(f"  Times did not settle in {len(t['rounds'])} rounds; using the best re-timed round.")

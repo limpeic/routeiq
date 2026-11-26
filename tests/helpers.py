@@ -136,3 +136,42 @@ def solve(orders, vehicles, *args, **kwargs):
     if result["ok"]:
         check_plan(result, orders, vehicles)
     return result
+
+
+# ---- Checklist: run every scenario, then report them all ---------------------
+# For tests-first work: a plain assert stops at the first failure, so you only
+# ever see one. With a Checklist, each scenario runs in its own block and the
+# end of the run lists every scenario as PASS or FAIL:
+#     checks = Checklist()
+#     with checks("1. fastest finishes first"):
+#         assert ...
+#     checks.finish("Fastest check OK: ...")
+
+import contextlib  # noqa: E402
+import sys  # noqa: E402
+
+
+class Checklist:
+    def __init__(self):
+        self.results = []
+
+    @contextlib.contextmanager
+    def __call__(self, name):
+        try:
+            yield
+        except Exception as exc:  # an assert or an error: record it, carry on
+            self.results.append((name, f"{type(exc).__name__}: {exc}"[:400]))
+        else:
+            self.results.append((name, None))
+
+    def finish(self, summary):
+        failed = [(name, why) for name, why in self.results if why]
+        for name, why in self.results:
+            print(f"  {'FAIL' if why else 'PASS'}  {name}")
+            if why:
+                print(f"        {why}")
+        if failed:
+            sys.exit(f"{len(failed)} of {len(self.results)} scenarios FAILED")
+        # A function (lambda) is only called now, once everything passed, so it
+        # may use values that a failing scenario would not have.
+        print(summary() if callable(summary) else summary)
