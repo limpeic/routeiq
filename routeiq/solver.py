@@ -797,6 +797,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             ref = refs[ref_objective]
             if not ref.get("ok") or ref.get("objective") != ref_objective:
                 raise ValueError(f"references[{ref_objective!r}] must be an ok {ref_objective} result")
+        cost_reference = refs["cost"]  # balanced starts from this plan (and may fall back to it)
         balance_ref = {"slider": balance, "best_cost_rp": refs["cost"]["total_cost"],
                        "best_finish_s": refs["fastest"]["finish_min"] * 60,
                        "reused": sorted(set(references or {}) & {"cost", "fastest"})}
@@ -816,16 +817,42 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         return lambda i, j, t: leg_factor(i, j, t) * factor_scale
 
     # ---- 3. Plan in rounds ------------------------------------------------
+    def plan_from_result(result):
+        """A reported plan (stops by order ID) back in the solver's own form:
+        each van's node sequence (start, stops, end) and departure time."""
+        node_of = {str(o["order_id"]): first_order_node + k for k, o in enumerate(orders)}
+        if len(result["routes"]) != num_vehicles or any(
+                s["order_id"] not in node_of for r in result["routes"] for s in r["stops"]):
+            raise ValueError("references must be results for the same orders and vehicles")
+        sequences = [[starts[v]] + [node_of[s["order_id"]] for s in r["stops"]] + [ends[v]]
+                     for v, r in enumerate(result["routes"])]
+        departs = [r["depart_s"] if r["used"] else hhmm_to_seconds(vehicles[v]["shift_start"])
+                   for v, r in enumerate(result["routes"])]
+        # When the van really left each place (start: departure; a stop: when
+        # its unloading ends), to use as the traffic-slot guesses.
+        leave_at = {}
+        for v, r in enumerate(result["routes"]):
+            if r["used"]:
+                leave_at[starts[v]] = r["depart_s"]
+                for st in r["stops"]:
+                    leave_at[node_of[st["order_id"]]] = st["arrival_s"] + st["unload_min"] * 60
+        return {"sequences": sequences, "departs": departs, "objective": None, "leave_at": leave_at}
+
     def plan_in_rounds(leg_factor, penalties, makespan_per_s=makespan_per_s, finish_by=None,
-                       start_from=None):
+                       start_from=None, hint_from=None):
         """Solve and re-time in rounds (see above). Returns the list of rounds.
 
         finish_by / start_from: fastest pass 2 (every used van back by then,
         starting from pass 1's best round, including its leaving times).
+        hint_from: a plan (from plan_from_result) to start EVERY round's search
+        from, with its real leaving times as round 1's traffic guesses, so the
+        plan fits round 1's drive times (balanced starts from lowest cost).
         """
         leave_guess = _first_guess(vehicles, windows, service, starts, first_order_node)
         if start_from is not None:
             leave_guess.update(start_from["leave_at"])
+        if hint_from is not None:
+            leave_guess.update(hint_from["leave_at"])
         rounds = []
         # If a round's re-timed plan breaks a rule (late at a stop, past a
         # shift, over max hours), the next round plans that deadline earlier
@@ -851,8 +878,11 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             travel = [[round(time_m[i][j] * planned_f[i][j]) for j in range(n)] for i in range(n)]
             round_windows = [(start, max(start, end - earlier.get(first_order_node + k, 0)), label)
                              for k, (start, end, label) in enumerate(windows)]
-            hint = ([seq[1:-1] for seq in start_from["plan"]["sequences"]]
-                    if start_from is not None and round_no == 1 else None)
+            hint = None
+            if round_no == 1 and start_from is not None:
+                hint = [seq[1:-1] for seq in start_from["plan"]["sequences"]]
+            elif hint_from is not None:
+                hint = [seq[1:-1] for seq in hint_from["sequences"]]
             plan = _route_once(travel, dist_m, demands, service, round_windows, penalties, weights,
                                makespan_per_s, vehicles, starts, ends, first_order_node,
                                time_limit_seconds, cuts, finish_by, hint)
@@ -884,7 +914,13 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                     cut[rule] = cut.get(rule, 0) + over + ROUND_MARGIN_S
         return rounds
 
-    rounds = plan_in_rounds(leg_factor, penalties)
+    # Balanced starts its search from the lowest-cost plan, which already
+    # delivers everything it can. (On big days, starting from scratch, its
+    # search could run out of time before finding a plan that delivers all.)
+    balanced_hint = None
+    if objective == "balanced" and not is_fastest(objective, balance):
+        balanced_hint = plan_from_result(cost_reference)
+    rounds = plan_in_rounds(leg_factor, penalties, hint_from=balanced_hint)
     if not rounds:
         return {"ok": False, "message": "No feasible plan found. Check capacities, time windows and shifts.",
                 "not_planned": not_planned}
@@ -910,6 +946,25 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                         # Rounded per van, like total_cost, so the two compare exactly.
                         "first_pass_cost": sum(round(_route_cost(r, v)) for r, v in zip(first["timed"], vehicles)),
                         "used_pass": best["pass"]}
+
+    # Balanced safety net: if it still delivers fewer orders than the
+    # lowest-cost plan, keep the lowest-cost plan (re-timed here, so it gets
+    # the same report and labels as any plan) and say so.
+    balanced_fallback = None
+    if balanced_hint is not None:
+        delivered = len(orders) - len(best["skipped_nodes"])
+        cost_delivered = sum(len(r["stops"]) for r in cost_reference["routes"])
+        if delivered < cost_delivered:
+            kept = plan_from_result(cost_reference)
+            timed, leave_at, problems, _ = _retime(kept, vehicles, orders, windows, service, time_m, dist_m,
+                                                   first_order_node, leg_factor)
+            visited = {leg["to"] for r in timed for leg in r["legs"]}
+            best = {**best, "round": 0, "plan": kept, "timed": timed, "problems": problems, "leave_at": leave_at,
+                    "skipped_nodes": [first_order_node + k for k in range(len(orders))
+                                      if first_order_node + k not in visited],
+                    "cost": sum(_route_cost(r, v) for r, v in zip(timed, vehicles))}
+            balanced_fallback = (f"balanced delivered {delivered} of {len(orders)} orders but lowest cost "
+                                 f"delivered {cost_delivered}; kept the lowest-cost plan")
 
     # ---- 4. Confidence labels (the plan itself never changes) --------------
     # AT RISK: drive the chosen plan again, same stops and departure times,
@@ -1056,7 +1111,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         # the day's first shift start.
         "last_return": seconds_to_hhmm(last_return_s(best["timed"], vehicles)),
         "finish_min": (last_return_s(best["timed"], vehicles) - day_start_s(vehicles)) / 60,
-        "balanced": _balanced_report(balance_ref, best, vehicles),
+        "balanced": _balanced_report(balance_ref, best, vehicles, balanced_fallback),
         # Fastest only: what pass 1 found, and which pass the plan comes from.
         "fastest": fastest_info,
         # The solver's internal score (hundredths of a rupiah, drop penalties
@@ -1072,7 +1127,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     }
 
 
-def _balanced_report(balance_ref, best, vehicles):
+def _balanced_report(balance_ref, best, vehicles, fallback=None):
     """For balanced: the slider, the reference bests, and how far above them this plan is."""
     if balance_ref is None:
         return None
@@ -1082,7 +1137,9 @@ def _balanced_report(balance_ref, best, vehicles):
     return {"slider": balance_ref["slider"], "best_cost": balance_ref["best_cost_rp"],
             "best_finish_min": balance_ref["best_finish_s"] / 60,
             "cost_pct_above_best": cost_pct, "finish_pct_above_best": finish_pct,
-            "reused": balance_ref["reused"]}
+            "reused": balance_ref["reused"],
+            # Set when the safety net kept the lowest-cost plan instead (why).
+            "fallback": fallback}
 
 
 def _route_cost(timed_route, v):

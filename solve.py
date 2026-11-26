@@ -34,6 +34,17 @@ def rupiah(amount):
     return "Rp " + f"{amount:,.0f}".replace(",", ".")
 
 
+def balanced_lines(b):
+    """The header lines for a balanced plan (result["balanced"])."""
+    lines = [f"Objective: balanced {b['slider']} (0 = lowest cost, 100 = fastest)",
+             f"  cost {b['cost_pct_above_best']:+.1f}% vs lowest cost ({rupiah(b['best_cost'])}), "
+             f"last van back {b['finish_pct_above_best']:+.1f}% vs fastest "
+             f"({b['best_finish_min']:.0f} min after the first shift start)"]
+    if b["fallback"]:
+        lines.append(f"  NOTE: {b['fallback']}")
+    return lines
+
+
 def main():
     parser = argparse.ArgumentParser(description="Plan delivery routes for the day.")
     parser.add_argument("--orders", default="data/orders.csv")
@@ -74,14 +85,10 @@ def main():
     if not result["ok"]:
         sys.exit(result["message"])
 
-    b = result["balanced"]
-    if b is None:
+    if result["balanced"] is None:
         print(f"Objective: {OBJECTIVE_LABELS[result['objective']]}")
     else:
-        print(f"Objective: balanced {b['slider']} (0 = lowest cost, 100 = fastest)")
-        print(f"  cost {b['cost_pct_above_best']:+.1f}% vs lowest cost ({rupiah(b['best_cost'])}), "
-              f"last van back {b['finish_pct_above_best']:+.1f}% vs fastest "
-              f"({b['best_finish_min']:.0f} min after the first shift start)")
+        print("\n".join(balanced_lines(result["balanced"])))
     f = result["fastest"]
     if f:
         kept = "used pass 2's plan" if f["used_pass"] == 2 else "kept pass 1's plan (pass 2 found nothing cheaper)"
