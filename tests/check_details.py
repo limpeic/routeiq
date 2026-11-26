@@ -5,6 +5,7 @@ Run:  .venv/bin/python tests/check_details.py
 The solver must ignore them completely; they only travel through to each stop.
 """
 
+import helpers  # offline travel times (first, before anything else)
 import subprocess
 import sys
 import tempfile

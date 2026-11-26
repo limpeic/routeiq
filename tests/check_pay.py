@@ -7,6 +7,7 @@ hourly_fixed leaves at shift start. All modes get a small internal cost for
 waiting and for finishing late; neither is ever in the reported cost.
 """
 
+import helpers  # offline travel times (first, before anything else)
 import subprocess
 import sys
 import tempfile

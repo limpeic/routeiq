@@ -2,9 +2,12 @@
 
 Run:  .venv/bin/python tests/check_travel.py
 
-It makes one real call to the OSRM demo server and checks the numbers look sane.
+By default it reads the saved matrix (offline, like every check). To check
+the live OSRM demo server instead:
+    ROUTEIQ_TRAVEL_MODE=osrm .venv/bin/python tests/check_travel.py
 """
 
+import helpers  # offline travel times (first, before anything else)
 from pathlib import Path
 
 import pandas as pd

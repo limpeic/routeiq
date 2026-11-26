@@ -9,6 +9,7 @@ possible, then lowest cost) and "balanced" (a 0-100 slider between the two:
 a mix of % above the best cost and % above the best finish).
 """
 
+import helpers  # offline travel times (first, before anything else)
 import subprocess
 import sys
 from pathlib import Path

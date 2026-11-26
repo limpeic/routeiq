@@ -9,6 +9,7 @@ vans can't fit everything, flexible orders are dropped before any must order,
 and the output says so.
 """
 
+import helpers  # offline travel times (first, before anything else)
 import subprocess
 import sys
 import tempfile

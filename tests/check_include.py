@@ -7,6 +7,7 @@ are listed as "not planned today", never as skipped, and add nothing to the
 plan (no km, no cost, no capacity).
 """
 
+import helpers  # offline travel times (first, before anything else)
 import subprocess
 import sys
 import tempfile

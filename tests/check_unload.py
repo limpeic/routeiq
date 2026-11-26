@@ -3,6 +3,7 @@
 Run:  .venv/bin/python tests/check_unload.py
 """
 
+import helpers  # offline travel times (first, before anything else)
 from pathlib import Path
 
 import pandas as pd

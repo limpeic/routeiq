@@ -9,6 +9,7 @@ Adds three deliberately impossible orders to the sample data:
       but not unload and reach an end point by 17:00    -> shift
 """
 
+import helpers  # offline travel times (first, before anything else)
 from pathlib import Path
 
 import pandas as pd

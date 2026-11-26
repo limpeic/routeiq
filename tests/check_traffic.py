@@ -3,6 +3,7 @@
 Run:  .venv/bin/python tests/check_traffic.py
 """
 
+import helpers  # offline travel times (first, before anything else)
 import datetime
 from pathlib import Path
 

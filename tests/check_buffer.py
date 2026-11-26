@@ -3,6 +3,7 @@
 Run:  .venv/bin/python tests/check_buffer.py
 """
 
+import helpers  # offline travel times (first, before anything else)
 import math
 from pathlib import Path
 

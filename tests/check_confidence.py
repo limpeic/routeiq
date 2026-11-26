@@ -11,6 +11,7 @@ Kelapa Gading), no traffic table and no safety buffer, so every time can be
 worked out by hand from the OSRM drive time.
 """
 
+import helpers  # offline travel times (first, before anything else)
 import math
 import subprocess
 import sys
