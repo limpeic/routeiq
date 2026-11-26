@@ -16,6 +16,7 @@ from routeiq.settings import (AT_RISK_TRAFFIC_WORSE_PCT, DEFAULT_SAFETY_BUFFER_M
                               WAITING_COST_RP_PER_HOUR)
 from routeiq.traffic import area_of, normalise_area
 from routeiq.travel import get_travel_matrix
+from routeiq.validate import validate_orders, validate_vehicles
 
 # OR-Tools only works with whole numbers. To keep rupiah precision on small
 # amounts (like 11.1 Rp per second of driver time) the solver works in
@@ -680,6 +681,9 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     """
     buffer_s = safety_buffer_min * 60
     # pandas gives numpy numbers; OR-Tools wants plain Python ones, so convert.
+    # Check the inputs first: every problem is listed in one clear message.
+    validate_orders(orders)
+    validate_vehicles(vehicles)
     if objective == "balanced" and not (isinstance(balance, int) and 0 <= balance <= 100):
         raise ValueError(f"balance must be a whole number from 0 to 100, not {balance!r}")
     orders_table, vehicles_table = orders, vehicles  # kept for balanced's reference solves

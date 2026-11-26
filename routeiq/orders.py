@@ -14,8 +14,23 @@ TEXT_COLUMNS = ["order_id", "customer", "area", "include", "priority", "contact_
 DETAIL_COLUMNS = ["contact_name", "phone", "items", "notes"]
 
 
+def read_table(path, kind, **options):
+    """pd.read_csv with clear messages for a missing or completely empty file."""
+    try:
+        return pd.read_csv(path, **options)
+    except FileNotFoundError:
+        raise ValueError(f"The {kind} file {path} does not exist") from None
+    except pd.errors.EmptyDataError:
+        raise ValueError(f"The {kind} file {path} is empty: it needs at least a header row "
+                         f"(see data/{kind}.csv for the columns)") from None
+
+
 def load_orders(path):
-    return pd.read_csv(path, dtype={c: str for c in TEXT_COLUMNS})
+    return read_table(path, "orders", dtype={c: str for c in TEXT_COLUMNS})
+
+
+def load_vehicles(path):
+    return read_table(path, "vehicles", dtype={"vehicle_id": str, "name": str, "pay_mode": str})
 
 
 def stop_details(order):

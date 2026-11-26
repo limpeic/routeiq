@@ -14,9 +14,7 @@ import argparse
 import datetime
 import sys
 
-import pandas as pd
-
-from routeiq.orders import load_orders
+from routeiq.orders import load_orders, load_vehicles
 from routeiq.settings import (AT_RISK_TRAFFIC_WORSE_PCT, DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
                               MAYBE_TRAFFIC_LIGHTER_PCT)
 from routeiq.solver import DEFAULT_BALANCE, OBJECTIVE_LABELS, OBJECTIVES, solve
@@ -59,11 +57,10 @@ def main():
                         help="label skipped orders that would fit with traffic this %% lighter (0 = off)")
     args = parser.parse_args()
 
-    orders = load_orders(args.orders)
-    vehicles = pd.read_csv(args.vehicles)
-    traffic = None if args.no_traffic else TrafficTable.from_csv(args.traffic, args.date)
-
     try:
+        orders = load_orders(args.orders)
+        vehicles = load_vehicles(args.vehicles)
+        traffic = None if args.no_traffic else TrafficTable.from_csv(args.traffic, args.date)
         result = solve(orders, vehicles, time_limit_seconds=args.time_limit,
                        default_unload_min=args.default_unload_min,
                        safety_buffer_min=args.safety_buffer_min, traffic=traffic,
@@ -71,8 +68,8 @@ def main():
                        objective=args.objective, balance=args.balance)
     except TravelMatrixError as exc:
         sys.exit(f"Travel times unavailable: {exc}")
-    except ValueError as exc:  # a bad value in a CSV, e.g. include = "maybe" or priority = "low"
-        sys.exit(f"Problem in the input files: {exc}")
+    except ValueError as exc:  # a bad input file or value, e.g. include = "maybe"
+        sys.exit(f"Cannot plan: {exc}")
 
     if not result["ok"]:
         sys.exit(result["message"])
