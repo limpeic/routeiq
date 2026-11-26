@@ -195,7 +195,19 @@ try:
 except ValueError as exc:
     assert "references['cost']" in str(exc)
 
-# Check 13: the CLI takes --objective and says which one it used.
+# Check 13: the demo file data/orders_flexible.csv is the sample with every
+# window widened to 08:00-16:00 (so the four objectives give different plans).
+# Nothing else may drift. Each objective wins on its own measure there.
+flex_demo = load_orders(DATA / "orders_flexible.csv")
+assert (flex_demo["tw_start"] == "08:00").all() and (flex_demo["tw_end"] == "16:00").all()
+assert flex_demo.drop(columns=["tw_start", "tw_end"]).equals(orders.drop(columns=["tw_start", "tw_end"]))
+demo = {obj: solve(flex_demo, vehicles, time_limit_seconds=3, objective=obj) for obj in OBJECTIVES}
+assert demo["cost"]["total_cost"] == min(d["total_cost"] for d in demo.values())
+assert demo["distance"]["total_km"] == min(d["total_km"] for d in demo.values())
+assert demo["fastest"]["finish_min"] < demo["cost"]["finish_min"] - 20
+assert demo["distance"]["total_km"] < demo["cost"]["total_km"] - 10
+
+# Check 14: the CLI takes --objective and says which one it used.
 out = subprocess.run([sys.executable, "solve.py", "--no-traffic", "--time-limit", "2",
                       "--objective", "distance"],
                      cwd=ROOT, capture_output=True, text=True, check=True).stdout
