@@ -10,6 +10,7 @@ Delivery route optimization app for Jakarta businesses (bakeries, florists, cate
 4. **Explain as you go.** The owner (Lim) is learning Python and JavaScript. Briefly explain what each new piece does and why.
 5. **No em-dashes** in any text written for the user (UI copy, docs, comments meant for reading).
 6. **Secrets live in `.env`.** API keys and other secrets always go in a `.env` file, never in code. `.env` must stay listed in `.gitignore` so it is never committed.
+7. **Tests first.** For each new feature: list the test scenarios and expected behaviour first, turn them into checks, run them and show they fail, then build the feature until they pass. Suggest extra scenarios using the categories normal, boundary, edge, invalid input, failure, invariants, integration, regression.
 
 ## Setup and running
 
@@ -20,7 +21,7 @@ python3 -m venv .venv
 ```
 
 - Plan routes: `.venv/bin/python solve.py` (options: `--orders`, `--vehicles`, `--time-limit`, `--date YYYY-MM-DD`, `--traffic`, `--no-traffic`, `--at-risk-pct`, `--maybe-pct`, `--objective`, `--balance`)
-- **Quick checks (everyday use, while working):** `.venv/bin/python tests/run_all.py --quick` (about 4 min, offline). Skips the slow checks in `SLOW_CHECKS` (`check_scale`, `check_objectives`).
+- **Quick checks (everyday use, while working):** `.venv/bin/python tests/run_all.py --quick` (about 2 min, offline). Skips the slow checks in `SLOW_CHECKS` (`check_scale`, `check_objectives`, `check_integration`, `check_priority`).
 - **Full checks:** `.venv/bin/python tests/run_all.py` (about 6 min, offline). Run before committing any change to the solver, travel times, traffic or objectives (the slow checks cover big days and the four objectives), and before pushing. Quick is enough for UI, API wiring, docs and test-only changes.
 - One check: `.venv/bin/python tests/run_all.py pay` or `.venv/bin/python tests/check_pay.py`.
 
@@ -133,6 +134,27 @@ Always report cost, time and distance regardless of objective.
 - [x] 1. Objective setting plus shortest distance (solver points per objective; penalties sized in the objective's own units)
 - [x] 2. Fastest: the last van's return time, then lowest cost (Lim chose option A)
 - [x] 3. Balanced (Lim chose option A): slider 0 to 100 mixes "% above the best cost" and "% above the best finish", with the best values from a lowest-cost and a fastest solve. Finish = duration from shift start, not clock time. Accept earlier lowest-cost and fastest results so the comparison mode (build step 6) can reuse them instead of solving again.
+
+### Step 4 decisions (Lim, 2026-11-26)
+
+- A. The browser waits for the plan (no background jobs yet), showing a message like "Planning routes, usually 10 to 40 seconds".
+- B. Route lines follow the roads: one OSRM route request per van, behind `routeiq/travel.py`, with offline replay for checks.
+- C. React with plain JavaScript (no TypeScript). Explain the JavaScript and React parts as they are built.
+- D. Leaflet with OpenStreetMap tiles.
+- E. CSV and Excel uploads. Excel traps to handle: phone numbers that already lost their leading 0 (warn, e.g. "phone 81200000103 looks like it lost its leading 0"), and times stored as fractions of a day (convert back to HH:MM).
+- F. Before Step 4: fastest plans in two passes (earliest finish first, then the cheapest plan that keeps it), with a full check run.
+
+### Step 4 checklist (one at a time; tests first, commit, then wait for Lim's OK)
+
+- [ ] 0. Fastest two-pass fix (decision F)
+- [ ] 1. FastAPI `POST /api/plan` (JSON orders, vans, options) and `GET /api/health`. Bad input: 400 with the list of problems. Travel failures: 503.
+- [ ] 2. Upload endpoint for CSV and Excel (with the two Excel traps), plus blank template downloads
+- [ ] 3. Save each plan in SQLite (`GET /api/plans`, `GET /api/plans/{id}`)
+- [ ] 4. Road-shaped route lines from OSRM, with offline replay
+- [ ] 5. React app (Vite, plain JS) served by FastAPI: upload form, options, totals
+- [ ] 6. Map: one colour per van, numbered stops, start and end markers, popups with arrival, window, Maps/Waze links
+- [ ] 7. Van panels: stops with arrival, waits, AT RISK, capacity bar, cost, km, time; skipped (MAYBE, flexible) and "Not planned today" lists
+- [ ] 8. Loading message, readable list of input problems, phone-sized screen check
 
 ## Courier feature (later, build step 6)
 
