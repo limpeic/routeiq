@@ -7,6 +7,7 @@ you can also try them out.
 
 Endpoints:
     GET  /api/health   is the server up?
+    GET  /api/options  the objectives (labels, default, waiting messages) and option defaults
     POST /api/plan     plan a day from JSON orders, vehicles and options
 
 How FastAPI works, briefly: `app = FastAPI()` is the web application. A
@@ -90,6 +91,31 @@ def _travel_unavailable(request: Request, exc: TravelMatrixError):
 @app.get("/api/health")
 def health():
     return {"status": "ok", "version": app.version}
+
+
+# What the website shows for each objective, in this order. Lowest cost is
+# the default. The waiting message is shown while a plan is being made; the
+# times come from tests/measure_times.py (worst case: every traffic round
+# used, plus the MAYBE re-plan; balanced also plans its two references).
+OBJECTIVE_INFO = [
+    {"name": "cost", "label": "Lowest cost", "default": True,
+     "waiting_message": "Planning routes, usually 5 to 40 seconds"},
+    {"name": "distance", "label": "Shortest distance", "default": False,
+     "waiting_message": "Planning routes, usually 5 to 40 seconds"},
+    {"name": "fastest", "label": "Fastest", "default": False,
+     "waiting_message": "Finding the earliest finish, then the cheapest plan that keeps it, usually 10 to 60 seconds"},
+    {"name": "balanced", "label": "Balanced", "default": False,
+     "waiting_message": "Balanced first plans the cheapest and the fastest routes to compare against, "
+                        "usually 20 to 100 seconds"},
+]
+
+
+@app.get("/api/options")
+def options_info():
+    defaults = {name: default for name, (default, _read, _msg) in OPTIONS.items()}
+    defaults["date"] = datetime.date.today().isoformat()
+    return {"objectives": OBJECTIVE_INFO, "defaults": defaults,
+            "max_time_limit_seconds": MAX_TIME_LIMIT_SECONDS}
 
 
 # A plain `def` (not `async def`): FastAPI then runs it on a separate worker

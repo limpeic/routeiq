@@ -175,5 +175,26 @@ with checks("12. integration: a real uvicorn server answers /api/health"):
         server.terminate()
         server.wait(timeout=10)
 
+with checks("13. normal: GET /api/options lists the objectives, lowest cost is the default"):
+    assert client is not None, f"routeiq.api is missing: {import_error}"
+    response = client.get("/api/options")
+    assert response.status_code == 200, (response.status_code, response.text[:300])
+    data = response.json()
+    names = [o["name"] for o in data["objectives"]]
+    assert names == ["cost", "distance", "fastest", "balanced"], names
+    assert [o["name"] for o in data["objectives"] if o["default"]] == ["cost"], data["objectives"]
+    assert [o["label"] for o in data["objectives"]] == ["Lowest cost", "Shortest distance", "Fastest", "Balanced"]
+    d = data["defaults"]
+    assert (d["objective"], d["time_limit_seconds"], d["safety_buffer_min"], d["traffic"], d["balance"]) == \
+           ("cost", 5, 15, True, 50), d
+
+with checks("14. normal: each objective has its own waiting message"):
+    messages = {o["name"]: o["waiting_message"] for o in client.get("/api/options").json()["objectives"]}
+    assert messages["cost"] == messages["distance"] == "Planning routes, usually 5 to 40 seconds", messages
+    assert messages["fastest"] == ("Finding the earliest finish, then the cheapest plan that keeps it, "
+                                   "usually 10 to 60 seconds"), messages
+    assert messages["balanced"] == ("Balanced first plans the cheapest and the fastest routes to compare "
+                                    "against, usually 20 to 100 seconds"), messages
+
 checks.finish(lambda: f"API check OK: health, sample plan Rp {api['total_cost']:,} via POST /api/plan, "
                       f"options, bad input as 400 problem lists, travel failure as 503, real server")
