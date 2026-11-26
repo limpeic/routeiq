@@ -19,22 +19,16 @@ python3 -m venv .venv
 .venv/bin/pip install -e .          # makes `import routeiq` work from any script
 ```
 
-- Plan routes: `.venv/bin/python solve.py` (options: `--orders`, `--vehicles`, `--time-limit`, `--date YYYY-MM-DD`, `--traffic`, `--no-traffic`, `--at-risk-pct`, `--maybe-pct`, `--objective`)
-- Check the travel matrix (calls OSRM): `.venv/bin/python tests/check_travel.py`
-- Check the solver: `.venv/bin/python tests/check_solver.py`
-- Check skipped-order handling: `.venv/bin/python tests/check_skipped.py`
-- Check unloading time defaults: `.venv/bin/python tests/check_unload.py`
-- Check optional time windows: `.venv/bin/python tests/check_windows.py`
-- Check the safety buffer: `.venv/bin/python tests/check_buffer.py`
-- Check driver max working hours: `.venv/bin/python tests/check_hours.py`
-- Check separate start and end points: `.venv/bin/python tests/check_endpoints.py`
-- Check traffic factors: `.venv/bin/python tests/check_traffic.py`
-- Check stop details: `.venv/bin/python tests/check_details.py`
-- Check driver pay modes: `.venv/bin/python tests/check_pay.py`
-- Check the include column: `.venv/bin/python tests/check_include.py`
-- Check order priority: `.venv/bin/python tests/check_priority.py`
-- Check delivery confidence labels: `.venv/bin/python tests/check_confidence.py`
-- Check objectives: `.venv/bin/python tests/check_objectives.py`
+- Plan routes: `.venv/bin/python solve.py` (options: `--orders`, `--vehicles`, `--time-limit`, `--date YYYY-MM-DD`, `--traffic`, `--no-traffic`, `--at-risk-pct`, `--maybe-pct`, `--objective`, `--balance`)
+- **Run every check (do this after any change):** `.venv/bin/python tests/run_all.py` (about 6 min, offline). One check: `.venv/bin/python tests/run_all.py pay` or `.venv/bin/python tests/check_pay.py`.
+
+### Testing
+
+- Checks are `tests/check_*.py` scripts (plain asserts, no test framework). Each starts with `import helpers`, and takes `solve` from `helpers`.
+- **Offline travel times.** `routeiq/travel.py` has three modes, set by `ROUTEIQ_TRAVEL_MODE`: `osrm` (default for the app: call OSRM), `replay` (default for checks: read `tests/data/travel_matrix.json`, never use the network), `record` (use the file, fetch missing trips from OSRM and save them). After adding a check or data with new places, run once with `ROUTEIQ_TRAVEL_MODE=record .venv/bin/python tests/run_all.py` and commit the updated matrix file. Live OSRM check: `ROUTEIQ_TRAVEL_MODE=osrm .venv/bin/python tests/check_travel.py`.
+- **Invariants.** `helpers.solve` runs the real `solve()` and then `helpers.check_plan()` on every plan: each order reported exactly once (delivered, skipped or not planned), no van over capacity, every stop inside its real window, shifts kept (hourly_fixed leaves at shift start), max hours kept, times running forwards, unused vans empty and free, totals adding up. Failures start with `[rule N]`. `check_invariants.py` proves each rule catches a broken plan. `run_all.py` shows how many plans each check verified.
+- **Categories:** normal (one check per feature), boundary and edge (`check_boundaries.py`), invalid inputs (`check_inputs.py`), failure (`check_failures.py`), invariants (every check), scale (`check_scale.py`, 50 orders/3 vans and 80 orders/6 vans from `tests/make_scale_data.py`), integration (`check_integration.py`), regression (`run_all.py`).
+- OR-Tools stops at the time limit, so on big days the exact plan (and cost) can differ between runs. Checks on big days assert rules and ranges, never exact costs.
 
 Planning defaults live in `routeiq/settings.py`. In `orders.csv`, `service_min` (unloading minutes) is optional: a blank cell uses `DEFAULT_UNLOAD_MIN` (10), or the `--default-unload-min` CLI flag. `tw_start` / `tw_end` are optional too: a blank side has no limit, so a fully blank window means any time within the van's working hours.
 
@@ -61,6 +55,10 @@ Delivery confidence labels (labels only, the plan never changes; settings `AT_RI
 Objectives: `solve(objective=...)` / `--objective` (default `cost`). `objective_weights()` gives each van its solver points per km, per second of span, fixed, waiting and finish. `cost` = hundredths of a rupiah (exactly the real costs). `distance` = 10.000 points per metre, the same for every van, no driver or fixed costs; waiting and finish stay on as tie-breakers worth 3,6 m and 0,36 m per hour. `objective_bound()` (an upper bound on the day's score in points) sizes the drop penalties for every objective. Reports always show real cost, time and distance. Sample: lowest cost 95,4 km Rp 506.893; shortest distance 80,5 km Rp 543.055. `fastest` = the last USED van's return time first (`makespan_points_per_s()`: more than the whole day's cost bound per second), then lowest cost. It uses a helper "LastReturn" dimension (every van starts at 0, end >= real return if the van is used), because OR-Tools' own global span on Time would reward leaving late. On the sample Cilandak (from 12:00) pins the last return to 12:10, so fastest = the lowest-cost plan; without the late window starts, fastest is back 10:26 vs 11:37. Traffic rounds are chosen by `plan_score()` for the objective (km for distance, last return then cost for fastest). Results include `last_return` and `finish_min` (minutes after the earliest shift start). `balanced` (`--balance 0..100`, default 50) minimizes (1 - w) x % above the best cost + w x % above the best finish, where the best cost comes from a lowest-cost solve, the best finish from a fastest solve, and finish is a duration from the earliest shift start. That equals cost + (w / (1 - w)) x (C* / T*) points per second of last return (`balanced_points_per_s()`); 0 = lowest cost, 100 = fastest. `solve(references={"cost": r1, "fastest": r2})` reuses earlier results instead of solving again (for the step 6 comparison mode); `solve(travel_matrix=(time_m, dist_m))` skips the OSRM call, and balanced passes it to its own reference solves. `result["balanced"]` has the slider, the bests and both % above best.
 
 Internal steering costs (all pay modes, never in reported costs; `settings.py`): `WAITING_COST_RP_PER_HOUR` (Rp 3.000/h of waiting for a window, OR-Tools slack cost) and `FINISH_TIEBREAK_RP_PER_HOUR` (Rp 100/h of finish time after shift start, a soft upper bound on the end time). Both are kept far below km and driver costs so they only decide between near-equal plans. Tests check that solver objective = reported cost + `steering_cost_rp()`. When a van arrives before a window opens, the stop shows the wait.
+
+Input validation (`routeiq/validate.py`): `solve()` first checks the orders and vehicles and raises one ValueError listing every problem (missing or non-number coordinates, points outside Greater Jakarta with a hint when lat and lng look swapped, duplicate IDs, boxes not a whole number above 0, bad times, missing columns, no vans). Load files with `load_orders()` / `load_vehicles()`, which give clear messages for empty or missing files. A header-only orders file is valid: nothing to plan. The CLI prints "Cannot plan: ..." or "Travel times unavailable: ..." and exits, never a traceback.
+
+Careful traffic rounds: on big days the rounds often don't settle and each round can be late at a different stop. After a round breaks a rule, later rounds plan that deadline earlier (overrun + `ROUND_MARGIN_S`, 5 min) and switch to careful mode: each drive uses the heaviest factor within `CAREFUL_WINDOW_S` (30 min) of its guessed leaving time. A careful round that breaks no rule is accepted. Results include exact `arrival_s`, `depart_s` and `return_s` (seconds after midnight) next to the rounded HH:MM.
 
 Run all checks after any change to the travel or solver code.
 
