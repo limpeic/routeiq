@@ -49,7 +49,7 @@ from routeiq.files import (ORDER_TEMPLATE, VEHICLE_TEMPLATE, FileProblems, clean
                            workbook_has_sheet)
 from routeiq.settings import (AT_RISK_TRAFFIC_WORSE_PCT, DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
                               MAYBE_TRAFFIC_LIGHTER_PCT)
-from routeiq import store
+from routeiq import store, travel
 from routeiq.solver import DEFAULT_BALANCE, OBJECTIVES, solve
 from routeiq.traffic import TrafficTable
 from routeiq.travel import TravelMatrixError
@@ -282,8 +282,32 @@ def _plan(orders, vehicles, options):
         if name not in saved_before:
             options_used = {**request["options"], "objective": name}
             store.save("reference", made, {**request, "options": options_used}, key)
+    add_route_lines(result, orders, vehicles)
     result["plan_id"] = store.save("plan", result, request, key)
     return result
+
+
+def add_route_lines(result, orders, vehicles):
+    """Give each route its road shape for the map (decision B in CLAUDE.md).
+
+    One OSRM route request per used van: its start, its stops in order, its
+    end. route["line"] is a list of [lat, lng]; None for an unused van, or
+    when OSRM can't give the shape. Then route["line_note"] says why, and
+    the map draws straight lines between the stops instead. A missing shape
+    never stops the plan: the travel times were already fetched.
+    """
+    where = {str(o["order_id"]): (float(o["lat"]), float(o["lng"])) for o in orders.to_dict("records")}
+    for route, van in zip(result["routes"], vehicles.to_dict("records")):
+        route["line"], route["line_note"] = None, None
+        if not route["used"]:
+            continue
+        points = ([(float(van["start_lat"]), float(van["start_lng"]))]
+                  + [where[stop["order_id"]] for stop in route["stops"]]
+                  + [(float(van["end_lat"]), float(van["end_lng"]))])
+        try:
+            route["line"] = travel.get_route_line(points)
+        except TravelMatrixError as exc:
+            route["line_note"] = f"road shape unavailable ({exc}); showing straight lines between stops"
 
 
 def _read(upload):

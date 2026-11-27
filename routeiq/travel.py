@@ -62,11 +62,33 @@ def _osrm_table(locations):
         raise TravelMatrixError(f"{len(locations)} places is more than the {MAX_TABLE_POINTS} "
                                 f"the OSRM server accepts in one request")
 
-    # OSRM wants "lng,lat" (longitude first), the opposite of Google Maps.
-    # Mixing these up is the most common bug with OSRM, so it lives in one place.
-    coords = ";".join(f"{lng},{lat}" for lat, lng in locations)
-    url = f"{OSRM_URL}/table/v1/driving/{coords}"
-    params = {"annotations": "duration,distance"}
+    data = _osrm_get("table", locations, {"annotations": "duration,distance"})
+
+    # OSRM gives null when two points have no road connection between them.
+    # We refuse to guess, so the caller hears about it straight away.
+    durations = data["durations"]
+    distances = data["distances"]
+    for i, row in enumerate(durations):
+        for j, value in enumerate(row):
+            if value is None or distances[i][j] is None:
+                raise TravelMatrixError(f"no road route between place {i + 1} {locations[i]} "
+                                        f"and place {j + 1} {locations[j]}")
+
+    # The solver works with whole numbers, so round here once.
+    time_matrix = [[round(v) for v in row] for row in durations]
+    distance_matrix = [[round(v) for v in row] for row in distances]
+    return time_matrix, distance_matrix
+
+
+def _coords(points):
+    """OSRM wants "lng,lat" (longitude first), the opposite of Google Maps.
+    Mixing these up is the most common bug with OSRM, so it lives in one place."""
+    return ";".join(f"{lng},{lat}" for lat, lng in points)
+
+
+def _osrm_get(service, points, params):
+    """One OSRM request ("table" or "route"); its JSON, or a clear TravelMatrixError."""
+    url = f"{OSRM_URL}/{service}/v1/driving/{_coords(points)}"
     headers = {"User-Agent": "RouteIQ/0.1 (development)"}
 
     try:
@@ -89,21 +111,7 @@ def _osrm_table(locations):
         raise TravelMatrixError("the OSRM server sent an answer that is not valid JSON") from exc
     if data.get("code") != "Ok":
         raise TravelMatrixError(f"OSRM error: {data.get('code')} {data.get('message', '')}")
-
-    # OSRM gives null when two points have no road connection between them.
-    # We refuse to guess, so the caller hears about it straight away.
-    durations = data["durations"]
-    distances = data["distances"]
-    for i, row in enumerate(durations):
-        for j, value in enumerate(row):
-            if value is None or distances[i][j] is None:
-                raise TravelMatrixError(f"no road route between place {i + 1} {locations[i]} "
-                                        f"and place {j + 1} {locations[j]}")
-
-    # The solver works with whole numbers, so round here once.
-    time_matrix = [[round(v) for v in row] for row in durations]
-    distance_matrix = [[round(v) for v in row] for row in distances]
-    return time_matrix, distance_matrix
+    return data
 
 
 def _key(point):
@@ -152,3 +160,46 @@ def _from_saved(locations, record):
     time_matrix = [[trip(a, b)[0] for b in keys] for a in keys]
     distance_matrix = [[trip(a, b)[1] for b in keys] for a in keys]
     return time_matrix, distance_matrix
+
+
+# ---- Road shapes for the map -----------------------------------------------
+# Saved shapes for replay and record, like the travel-time file above:
+# {"lines": {"place;place;...": [[lat, lng], ...]}}.
+DEFAULT_LINE_CACHE = DEFAULT_CACHE.parent / "route_lines.json"
+LINE_DECIMALS = 5   # about 1 m, plenty for a map
+
+
+def get_route_line(points):
+    """The road shape of one van's trip through points, in order.
+
+    points: list of (lat, lng): the van's start, its stops, its end.
+    Returns a list of [lat, lng] along the roads (OSRM "route" with the full
+    shape, not simplified, so it follows the streets when zoomed in).
+    Raises TravelMatrixError when the shape can't be had.
+    """
+    mode = os.environ.get("ROUTEIQ_TRAVEL_MODE", "osrm").strip().lower()
+    if mode not in MODES:
+        raise TravelMatrixError(f"ROUTEIQ_TRAVEL_MODE must be one of {', '.join(MODES)}, not {mode!r}")
+    if mode == "osrm":
+        return _osrm_line(points)
+    path = Path(os.environ.get("ROUTEIQ_ROUTE_CACHE") or DEFAULT_LINE_CACHE)
+    saved = json.loads(path.read_text()) if path.exists() else {"lines": {}}
+    key = ";".join(_key(p) for p in points)
+    if key not in saved["lines"]:
+        if mode == "replay":
+            raise TravelMatrixError(f"no saved road shape for {key} in {path}. "
+                                    f"Run once with ROUTEIQ_TRAVEL_MODE=record (needs internet) to save it.")
+        saved["lines"][key] = _osrm_line(points)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(saved, sort_keys=True, separators=(",", ":")))
+    return saved["lines"][key]
+
+
+def _osrm_line(points):
+    data = _osrm_get("route", points, {"overview": "full", "geometries": "geojson"})
+    try:
+        coordinates = data["routes"][0]["geometry"]["coordinates"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise TravelMatrixError("the OSRM server sent a route without a road shape") from exc
+    # GeoJSON is [lng, lat] too; turn each point round for the map.
+    return [[round(lat, LINE_DECIMALS), round(lng, LINE_DECIMALS)] for lng, lat in coordinates]
