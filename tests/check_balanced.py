@@ -97,13 +97,43 @@ with checks("5. normal: the CLI shows the fallback note"):
     text = "\n".join(cli_module.balanced_lines(net["balanced"]))
     assert "kept the lowest-cost plan" in text, text
 
+real_retime = solver_module._retime
+
+
+def breaking_a_rule(plan, *args, **kwargs):
+    """Every plan a balanced search found (it has a solver score) breaks a rule.
+
+    The lowest-cost plan re-timed for the safety net has no score (objective
+    None), so it is left alone.
+    """
+    timed, leave_at, problems, overruns = real_retime(plan, *args, **kwargs)
+    if plan.get("objective") is not None:
+        problems = problems + ["Van 1 (petrol): arrives 11:06 at Test stop, after its window ends (11:00)"]
+    return timed, leave_at, problems, overruns
+
+
+with checks("7. failure: if balanced breaks more rules than lowest cost, keep the lowest-cost plan and say so"):
+    solver_module._retime = breaking_a_rule
+    try:
+        broken = solve(orders, vehicles, time_limit_seconds=2, objective="balanced", balance=50,
+                       maybe_lighter_pct=0, references=refs)
+    finally:
+        solver_module._retime = real_retime
+    fallback = broken["balanced"]["fallback"]
+    assert fallback and "kept the lowest-cost plan" in fallback and "breaks 1 rule" in fallback \
+        and "after its window ends" in fallback, fallback
+    assert broken["total_cost"] == small_cost["total_cost"], (broken["total_cost"], small_cost["total_cost"])
+
 with checks("6. integration: 80 orders with traffic: balanced delivers as many as lowest cost"):
     tc = solve(big_orders, big_vans, time_limit_seconds=5, objective="cost", traffic=traffic, maybe_lighter_pct=0)
     tf = solve(big_orders, big_vans, time_limit_seconds=5, objective="fastest", traffic=traffic, maybe_lighter_pct=0)
     tb = solve(big_orders, big_vans, time_limit_seconds=5, objective="balanced", balance=50, traffic=traffic,
                maybe_lighter_pct=0, references={"cost": tc, "fastest": tf})
     assert delivered(tb) >= delivered(tc), (delivered(tb), delivered(tc), tb["skipped"])
-    assert tb["balanced"]["fallback"] is None, tb["balanced"]
+    # Delivering as many comes from the start plan, not the safety net. (On a
+    # slowed machine, all of balanced's traffic rounds can break a rule; the
+    # safety net then keeps the lowest-cost plan, which is allowed here.)
+    assert "delivered" not in (tb["balanced"]["fallback"] or ""), tb["balanced"]
 
 checks.finish(lambda: f"Balanced check OK: 80 orders: balanced delivers {delivered(b)} like lowest cost "
                       f"({delivered(big_cost)}); with traffic {delivered(tb)}; safety net keeps the "

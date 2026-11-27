@@ -34,6 +34,18 @@ def rupiah(amount):
     return "Rp " + f"{amount:,.0f}".replace(",", ".")
 
 
+def start_plan_text(rd):
+    """How a traffic round's search started, for the round line ('' if from scratch)."""
+    if rd.get("start_plan") == "repaired":
+        n = rd["start_plan_removed"]
+        return f", started from a plan with {n} stop{'s' if n != 1 else ''} taken out"
+    if rd.get("start_plan") == "unchanged":
+        return ", started from a plan"
+    if rd.get("start_plan") == "rejected":
+        return ", start plan rejected"
+    return ""
+
+
 def balanced_lines(b):
     """The header lines for a balanced plan (result["balanced"])."""
     lines = [f"Objective: balanced {b['slider']} (0 = lowest cost, 100 = fastest)",
@@ -112,7 +124,8 @@ def main():
             careful = " (careful: heaviest traffic within 30 min)" if rd["careful"] else ""
             which = f"pass {rd['pass']} round" if result["fastest"] else "round"
             print(f"  {which} {rd['round']}{careful}: {'settled' if rd['settled'] else 'not settled'}, "
-                  f"{rd['problems']} problems, {rd['skipped']} skipped, cost {rupiah(rd['cost'])}{used}")
+                  f"{rd['problems']} problems, {rd['skipped']} skipped, cost {rupiah(rd['cost'])}"
+                  f"{start_plan_text(rd)}{used}")
         if not t["settled"]:
             print(f"  Times did not settle in {len(t['rounds'])} rounds; using the best re-timed round.")
     if not (result["skipped"] or result["not_planned"] or any(r["stops"] for r in result["routes"])):
@@ -137,6 +150,8 @@ def main():
                 print(f"    AT RISK: {s['at_risk_late_min']} min late if traffic is "
                       f"{result['confidence']['at_risk_worse_pct']}% worse "
                       f"(window ends {s['window_end']})")
+            if s["buffer_note"]:
+                print(f"    {s['buffer_note']}, window ends {s['window_end']}")
             if s["wait_min"] >= 1:
                 print(f"    arrives {s['arrived']}, wait {s['wait_min']:.0f} min "
                       f"(window opens {s['arrival']})")

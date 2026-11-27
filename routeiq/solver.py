@@ -316,6 +316,99 @@ def leaves_at_shift_start(vehicle):
     return pay_mode(vehicle) == "hourly_fixed"
 
 
+def buffer_left(arrival_s, window_end_s, buffer_min):
+    """Whole minutes between arrival and the window end, and a note if too few.
+
+    The solver plans every arrival at least buffer_min before the window ends,
+    but a stop can end up with less: a window shorter than the buffer, or real
+    traffic times that differ from the ones the kept round planned with.
+    Returns (minutes left, note) with note None when the full buffer is kept.
+    No window end: (None, None). Example: 09:52 for a window ending 10:00 with
+    a 15 min buffer -> (8, "buffer only 8 min (planned 15)").
+    """
+    if window_end_s >= DAY_SECONDS:
+        return None, None
+    left_s = window_end_s - arrival_s
+    minutes = left_s // 60
+    if 0 <= left_s < buffer_min * 60:
+        return minutes, f"buffer only {minutes} min (planned {buffer_min:g})"
+    return minutes, None
+
+
+def repair_start_plan(routes, travel, service, windows, demands, vehicles, starts, ends,
+                      first_order_node, cuts=None, finish_by=None):
+    """Make a starting plan keep the new model's rules by taking stops out.
+
+    OR-Tools only starts a search from a plan that keeps every rule; one stop
+    past its planned deadline and it rejects the whole plan. So before handing
+    a plan over, drive each van's route with this model's times: leave at the
+    earliest allowed moment, wait when early. A stop that would be served
+    after its (planned) deadline or overload the van is taken out. Then, if the
+    van gets back after its shift end, the finish-by time, or works longer than
+    its max hours, stops come off the end of the route until it fits. The
+    search can put taken-out stops back wherever they fit.
+
+    routes: order nodes per van (no start or end). windows, cuts, finish_by:
+    exactly what the model gets. Returns (repaired routes, taken-out nodes).
+    """
+    repaired, removed = [], []
+    for v_id, (route, v) in enumerate(zip(routes, vehicles)):
+        cut = (cuts or {}).get(v_id, {})
+        shift_start = hhmm_to_seconds(v["shift_start"])
+        shift_end = max(shift_start, hhmm_to_seconds(v["shift_end"]) - cut.get("shift", 0))
+        max_work = max_work_seconds(v)
+        if max_work is not None:
+            max_work = max(0, max_work - cut.get("hours", 0))
+        start, end = starts[v_id], ends[v_id]
+
+        # Forward: keep each stop that can be served by its deadline.
+        kept, begins, t, prev, load = [], [], shift_start, start, 0
+        for node in route:
+            tw_start, tw_end, _label = windows[node - first_order_node]
+            begin = max(t + service[prev] + travel[prev][node], tw_start)
+            if begin > tw_end or load + demands[node] > int(v["capacity"]):
+                removed.append(node)
+                continue
+            kept.append(node)
+            begins.append(begin)
+            t, prev, load = begin, node, load + demands[node]
+
+        # End of the route: drop stops from the end until the van gets back in time.
+        while kept:
+            finish = begins[-1] + service[kept[-1]] + travel[kept[-1]][end]
+            ok = finish <= shift_end and (finish_by is None or finish <= finish_by)
+            if ok and max_work is not None:
+                ok = finish - _latest_departure(kept, finish, travel, service, windows, v, start,
+                                                end, shift_start, shift_end, first_order_node) <= max_work
+            if ok:
+                break
+            removed.append(kept.pop())
+            begins.pop()
+        repaired.append(kept)
+    return repaired, sorted(removed)
+
+
+def _latest_departure(kept, finish, travel, service, windows, vehicle, start, end,
+                      shift_start, shift_end, first_order_node):
+    """Latest the van can leave and still get back at `finish` (used for max hours).
+
+    Walk backwards from the end: each stop must start by the earlier of its
+    deadline and "next stop's latest start minus this stop and the drive".
+    Waiting early in the day then disappears: the van just leaves later.
+    An hourly_fixed van always leaves at shift start.
+    """
+    if leaves_at_shift_start(vehicle):
+        return shift_start
+    latest = finish
+    nxt = end
+    for node in reversed(kept):
+        tw_end = windows[node - first_order_node][1]
+        latest = min(tw_end, latest - service[node] - travel[node][nxt])
+        nxt = node
+    depart = latest - service[start] - travel[start][nxt]
+    return max(shift_start, min(depart, shift_end))
+
+
 def explain_skipped(order, node, vehicles, routes, time_m, service, starts, ends, buffer_s):
     """Guess why the solver skipped an order. Returns (reason, detail).
 
@@ -574,14 +667,30 @@ def _route_once(travel, dist_m, demands, service, windows, penalties, weights, m
     params.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
     params.time_limit.seconds = time_limit_seconds
 
-    solution = None
+    solution, start_plan, taken_out = None, None, []
     if initial_routes is not None:
-        # Start from the given plan if OR-Tools accepts it as valid here.
+        # Start from the given plan. OR-Tools only accepts a plan that keeps
+        # every rule here, so first take out the stops that don't (see
+        # repair_start_plan). If it is still rejected (it shouldn't be), take
+        # one more stop off the end of each route a few times, then give up
+        # and build a plan from scratch as without a starting plan.
+        routes, taken_out = repair_start_plan(initial_routes, travel, service, windows, demands,
+                                              vehicles, starts, ends, first_order_node, cuts, finish_by)
         routing.CloseModelWithParameters(params)
-        hint = routing.ReadAssignmentFromRoutes(
-            [[manager.NodeToIndex(node) for node in route] for route in initial_routes], True)
+        hint = None
+        for _attempt in range(START_PLAN_EXTRA_TRIMS + 1):
+            hint = routing.ReadAssignmentFromRoutes(
+                [[manager.NodeToIndex(node) for node in route] for route in routes], True)
+            if hint is not None or not any(routes):
+                break
+            for route in routes:
+                if route:
+                    taken_out.append(route.pop())
         if hint is not None:
+            start_plan = "repaired" if taken_out else "unchanged"
             solution = routing.SolveFromAssignmentWithParameters(hint, params)
+        else:
+            start_plan = "rejected"
     if solution is None:
         solution = routing.SolveWithParameters(params)
     if solution is None:
@@ -596,7 +705,10 @@ def _route_once(travel, dist_m, demands, service, windows, penalties, weights, m
             index = solution.Value(routing.NextVar(index))
             seq.append(manager.IndexToNode(index))
         sequences.append(seq)
-    return {"sequences": sequences, "departs": departs, "objective": solution.ObjectiveValue()}
+    # start_plan: None (none given), "unchanged", "repaired" (start_plan_removed
+    # stops taken out first) or "rejected" (searched from scratch).
+    return {"sequences": sequences, "departs": departs, "objective": solution.ObjectiveValue(),
+            "start_plan": start_plan, "start_plan_removed": len(taken_out) if start_plan == "repaired" else 0}
 
 
 def _retime(plan, vehicles, orders, windows, service, time_m, dist_m, first_order_node, leg_factor):
@@ -697,6 +809,10 @@ CAREFUL_WINDOW_S = 30 * 60
 # With traffic, the solver plans in rounds. It stops early once the times
 # settle; this is the most rounds it will try.
 MAX_TRAFFIC_ROUNDS = 4
+
+# If OR-Tools still rejects a repaired starting plan, take one more stop off
+# the end of each route and retry this many times before searching without it.
+START_PLAN_EXTRA_TRIMS = 3
 
 
 def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNLOAD_MIN,
@@ -878,9 +994,14 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             travel = [[round(time_m[i][j] * planned_f[i][j]) for j in range(n)] for i in range(n)]
             round_windows = [(start, max(start, end - earlier.get(first_order_node + k, 0)), label)
                              for k, (start, end, label) in enumerate(windows)]
+            # Which plan this round's search starts from (repaired to fit this
+            # round's times in _route_once): fastest pass 2 starts from pass 1's
+            # plan, then from its own previous round; balanced always from the
+            # lowest-cost plan.
             hint = None
-            if round_no == 1 and start_from is not None:
-                hint = [seq[1:-1] for seq in start_from["plan"]["sequences"]]
+            if start_from is not None:
+                previous = rounds[-1]["plan"] if rounds else start_from["plan"]
+                hint = [seq[1:-1] for seq in previous["sequences"]]
             elif hint_from is not None:
                 hint = [seq[1:-1] for seq in hint_from["sequences"]]
             plan = _route_once(travel, dist_m, demands, service, round_windows, penalties, weights,
@@ -900,7 +1021,8 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             rounds.append({"round": round_no, "plan": plan, "timed": timed, "problems": problems,
                            "skipped_nodes": skipped_nodes, "settled": settled, "cost": cost,
                            "score": plan_score(objective, timed, vehicles, balance_ref),
-                           "travel": travel, "careful": careful, "leave_at": leave_at, "pass": 1})
+                           "travel": travel, "careful": careful, "leave_at": leave_at, "pass": 1,
+                           "start_plan": plan["start_plan"], "start_plan_removed": plan["start_plan_removed"]})
             if settled or (careful and not problems):
                 break
             if problems:
@@ -947,24 +1069,33 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                         "first_pass_cost": sum(round(_route_cost(r, v)) for r, v in zip(first["timed"], vehicles)),
                         "used_pass": best["pass"]}
 
-    # Balanced safety net: if it still delivers fewer orders than the
-    # lowest-cost plan, keep the lowest-cost plan (re-timed here, so it gets
-    # the same report and labels as any plan) and say so.
+    # Balanced safety net: if its plan breaks more rules (late at a stop, past a
+    # shift, over max hours) or delivers fewer orders than the lowest-cost
+    # plan, keep the lowest-cost plan (re-timed here, so it gets the same
+    # report and labels as any plan) and say so. Rules come first, then
+    # deliveries, as in best_round(). With traffic, all of balanced's rounds
+    # can break a rule when its guessed leaving times keep missing.
     balanced_fallback = None
     if balanced_hint is not None:
-        delivered = len(orders) - len(best["skipped_nodes"])
-        cost_delivered = sum(len(r["stops"]) for r in cost_reference["routes"])
-        if delivered < cost_delivered:
-            kept = plan_from_result(cost_reference)
-            timed, leave_at, problems, _ = _retime(kept, vehicles, orders, windows, service, time_m, dist_m,
-                                                   first_order_node, leg_factor)
-            visited = {leg["to"] for r in timed for leg in r["legs"]}
+        kept = plan_from_result(cost_reference)
+        timed, leave_at, problems, _ = _retime(kept, vehicles, orders, windows, service, time_m, dist_m,
+                                               first_order_node, leg_factor)
+        visited = {leg["to"] for r in timed for leg in r["legs"]}
+        cost_skipped = [first_order_node + k for k in range(len(orders)) if first_order_node + k not in visited]
+        if (len(problems), len(cost_skipped)) < (len(best["problems"]), len(best["skipped_nodes"])):
+            delivered = len(orders) - len(best["skipped_nodes"])
+            cost_delivered = len(orders) - len(cost_skipped)
+            if len(problems) < len(best["problems"]):
+                n = len(best["problems"])
+                balanced_fallback = (f"balanced's plan breaks {n} rule{'s' if n != 1 else ''} "
+                                     f"({best['problems'][0]}) and the lowest-cost plan breaks "
+                                     f"{len(problems)}; kept the lowest-cost plan")
+            else:
+                balanced_fallback = (f"balanced delivered {delivered} of {len(orders)} orders but lowest cost "
+                                     f"delivered {cost_delivered}; kept the lowest-cost plan")
             best = {**best, "round": 0, "plan": kept, "timed": timed, "problems": problems, "leave_at": leave_at,
-                    "skipped_nodes": [first_order_node + k for k in range(len(orders))
-                                      if first_order_node + k not in visited],
+                    "skipped_nodes": cost_skipped,
                     "cost": sum(_route_cost(r, v) for r, v in zip(timed, vehicles))}
-            balanced_fallback = (f"balanced delivered {delivered} of {len(orders)} orders but lowest cost "
-                                 f"delivered {cost_delivered}; kept the lowest-cost plan")
 
     # ---- 4. Confidence labels (the plan itself never changes) --------------
     # AT RISK: drive the chosen plan again, same stops and departure times,
@@ -1013,6 +1144,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             load += int(o["quantity"])
             lat, lng = float(o["lat"]), float(o["lng"])
             w = windows[j - first_order_node]
+            left_min, buffer_note = buffer_left(leg["arrival"], order_window(o)[1], safety_buffer_min)
             stops.append({
                 "order_id": o["order_id"],
                 "customer": o["customer"],
@@ -1036,6 +1168,10 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                 # The real window end, before the buffer (None if no end).
                 "window_end": (seconds_to_hhmm(order_window(o)[1])
                                if order_window(o)[1] < DAY_SECONDS else None),
+                # Whole minutes left before the window ends (None if no end), and
+                # "buffer only N min (planned 15)" when less than the safety buffer.
+                "buffer_min": left_min,
+                "buffer_note": buffer_note,
                 "google_maps": google_maps_link(lat, lng),
                 "waze": waze_link(lat, lng),
                 # contact_name, phone, items, notes: for the driver only.
@@ -1101,7 +1237,10 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
             "used_pass": best["pass"],
             "rounds": [{"round": r["round"], "pass": r["pass"], "settled": r["settled"], "careful": r["careful"],
                         "problems": len(r["problems"]),
-                        "skipped": len(r["skipped_nodes"]), "cost": round(r["cost"])} for r in rounds],
+                        "skipped": len(r["skipped_nodes"]), "cost": round(r["cost"]),
+                        # The plan this round's search started from (see _route_once).
+                        "start_plan": r.get("start_plan"),
+                        "start_plan_removed": r.get("start_plan_removed", 0)} for r in rounds],
         },
         "total_km": sum(r["km"] for r in routes),
         "total_drive_min": sum(r["drive_min"] for r in routes),

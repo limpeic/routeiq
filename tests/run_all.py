@@ -21,7 +21,7 @@ import helpers  # sets the offline travel mode, inherited by each check
 
 TESTS = Path(__file__).resolve().parent
 # Skipped by --quick: the checks that take minutes (big days, many solves).
-SLOW_CHECKS = {"check_scale", "check_objectives", "check_integration", "check_priority", "check_fastest",
+SLOW_CHECKS = {"check_scale", "check_start_plan", "check_objectives", "check_integration", "check_priority", "check_fastest",
                "check_balanced"}
 
 
@@ -38,10 +38,10 @@ def main():
             sys.exit(f"No checks match {wanted}")
 
     # On a Mac, stay awake until this run ends: a laptop that sleeps halfway
-    # makes every check look slow and fails the time limits in check_scale.
-    # caffeinate -w stops when this program ends. It does not stop macOS from
-    # slowing a run that has no visible terminal (a 26 s check took 15 min),
-    # so run the full checks in a terminal window you can see.
+    # freezes the run (a 2 s solve "took" 15 min) and a solve cut short by
+    # the sleep can find a worse plan. caffeinate -w stops when this program
+    # ends. It can't keep a Mac on battery with the lid closed awake, so run
+    # the full checks plugged in, with the lid open.
     if shutil.which("caffeinate"):
         subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
 
