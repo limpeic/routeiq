@@ -156,6 +156,11 @@ Always report cost, time and distance regardless of objective.
 - E. CSV and Excel uploads. Excel traps to handle: phone numbers that already lost their leading 0 (warn, e.g. "phone 81200000103 looks like it lost its leading 0"), and times stored as fractions of a day (convert back to HH:MM).
 - F. Before Step 4: fastest plans in two passes (earliest finish first, then the cheapest plan that keeps it), with a full check run.
 
+### Step 4 decisions for items 5 to 8 (Lim, 2026-11-27)
+
+- G. Objective choice: no 0 to 100 slider by default. Three cards: Cheapest (balance 0), Balanced (balance 50, marked "Recommended") and Fastest (balance 100), each showing its real cost and finish time. When two cards give the same plan, say so (e.g. "Same plan as Cheapest"). The slider stays only as an advanced option. Use the per-objective waiting messages from `GET /api/options`.
+- H. Lim is new to JavaScript and React: after building, walk through the main files, and leave one small change for Lim to make.
+
 ### Step 4 checklist (one at a time; tests first, commit, then wait for Lim's OK)
 
 - [x] 0. Fastest two-pass fix (decision F)
