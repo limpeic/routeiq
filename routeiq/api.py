@@ -12,7 +12,12 @@ Endpoints:
     POST /api/plan/upload        the same from files: orders_file (CSV or Excel),
                                  vehicles_file (optional if the orders workbook
                                  has a "vehicles" sheet), options (JSON text)
+    GET  /api/plans    the newest saved plans, as summaries (?limit=, default 50)
+    GET  /api/plans/{id}         one saved plan with the request it came from
     GET  /api/templates/orders.csv, vehicles.csv, routeiq.xlsx   blank templates
+
+Every plan made is saved in SQLite (see store.py) and its answer has a
+plan_id. Balanced reuses saved lowest-cost and fastest plans of the same day.
 
 How FastAPI works, briefly: `app = FastAPI()` is the web application. A
 decorator like `@app.get("/api/health")` above a function says "when a
@@ -21,7 +26,7 @@ returns as JSON". Errors are turned into JSON answers by the
 `@app.exception_handler(...)` functions below.
 
 Answers from POST /api/plan:
-    200  the plan: exactly what solve() returns, as JSON
+    200  the plan: what solve() returns, as JSON, plus plan_id and input_warnings
     400  {"error": "invalid_input" | "invalid_request" | "invalid_file", "problems": [...]}
          something in the request needs fixing; every problem is listed
     413  {"error": "file_too_big", "problems": [...]}   an uploaded file over MAX_UPLOAD_BYTES
@@ -44,6 +49,7 @@ from routeiq.files import (ORDER_TEMPLATE, VEHICLE_TEMPLATE, FileProblems, clean
                            workbook_has_sheet)
 from routeiq.settings import (AT_RISK_TRAFFIC_WORSE_PCT, DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
                               MAYBE_TRAFFIC_LIGHTER_PCT)
+from routeiq import store
 from routeiq.solver import DEFAULT_BALANCE, OBJECTIVES, solve
 from routeiq.traffic import TrafficTable
 from routeiq.travel import TravelMatrixError
@@ -203,6 +209,29 @@ def plan_upload(orders_file: UploadFile | None = File(None), vehicles_file: Uplo
     return _plan(orders, vehicles, options)
 
 
+MAX_PLANS_LISTED = 500
+
+
+@app.get("/api/plans")
+def saved_plans(limit: str | None = None):
+    """The newest saved plans, as summaries (open one with /api/plans/{id})."""
+    count = 50 if limit is None else (int(limit) if limit.isdigit() else 0)
+    if not 1 <= count <= MAX_PLANS_LISTED:
+        raise BadRequest([f"limit must be a whole number from 1 to {MAX_PLANS_LISTED}"])
+    return {"plans": store.list_plans(count)}
+
+
+@app.get("/api/plans/{plan_id}")
+def saved_plan(plan_id: str):
+    """One saved plan: the plan itself and the request it was made from."""
+    # The id is read as text so that "abc" gets the same 404 as an unknown number.
+    found = store.get(int(plan_id)) if plan_id.isdigit() else None
+    if found is None:
+        return JSONResponse(status_code=404, content={"error": "not_found", "problems": [
+            f"no saved plan {plan_id!r}; GET /api/plans lists them"]})
+    return found
+
+
 @app.get("/api/templates/{name}")
 def template(name: str):
     """Blank templates: just the header row(s), ready to fill in."""
@@ -228,13 +257,32 @@ def template(name: str):
 # ---- Helpers ---------------------------------------------------------------
 
 def _plan(orders, vehicles, options):
-    """Plan with checked options; the plan gets the input warnings added."""
+    """Plan with checked options, save the plan and answer with it.
+
+    The plan gets the input warnings and its saved id (plan_id) added.
+    Balanced first looks for saved lowest-cost and fastest plans of the same
+    day (same inputs key, see store.py) and reuses them; the ones it has to
+    make are saved as references for the next slider move.
+    """
+    request = {"orders": store.table_records(orders), "vehicles": store.table_records(vehicles),
+               "options": {API_NAMES.get(k, k): store._plain(v) if k == "date" else v for k, v in options.items()}}
     date, use_traffic = options.pop("date"), options.pop("traffic")  # not solve() parameters
     traffic = TrafficTable.from_csv(TRAFFIC_TABLE, date) if use_traffic else None
-    result = solve(orders, vehicles, traffic=traffic, **options)  # InputProblems -> 400 (above)
+    key = store.inputs_key(orders, vehicles, {**options, "date": date, "traffic": use_traffic}, traffic)
+    references, saved_before = None, set()
+    if options["objective"] == "balanced":
+        references = {name: found for name in ("cost", "fastest")
+                      if (found := store.find_reference(key, name)) is not None}
+        saved_before = set(references)
+    result = solve(orders, vehicles, traffic=traffic, references=references, **options)  # InputProblems -> 400
     if not result["ok"]:
         return JSONResponse(status_code=422, content={"error": "no_plan", "message": result["message"]})
     result["input_warnings"] = orders.attrs.get("warnings", []) + vehicles.attrs.get("warnings", [])
+    for name, made in (references or {}).items():
+        if name not in saved_before:
+            options_used = {**request["options"], "objective": name}
+            store.save("reference", made, {**request, "options": options_used}, key)
+    result["plan_id"] = store.save("plan", result, request, key)
     return result
 
 
@@ -271,8 +319,9 @@ OPTIONS = {
     "maybe_pct": (MAYBE_TRAFFIC_LIGHTER_PCT, lambda v: _whole(v, 0, 90),
                   "maybe_pct must be a whole number from 0 to 90"),
 }
-# The option names above -> solve()'s parameter names.
+# The option names above -> solve()'s parameter names, and back.
 SOLVE_NAMES = {"at_risk_pct": "at_risk_worse_pct", "maybe_pct": "maybe_lighter_pct"}
+API_NAMES = {solve_name: name for name, solve_name in SOLVE_NAMES.items()}
 
 
 def _date(value):

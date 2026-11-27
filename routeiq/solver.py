@@ -884,7 +884,8 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     balance: the balanced slider, 0 (= lowest cost) to 100 (= fastest).
     references: for balanced, {"cost": <result>, "fastest": <result>} from
     earlier solve() calls on the SAME orders and vans (e.g. the comparison
-    mode). Balanced then reuses them instead of solving both again.
+    mode). Balanced then reuses them instead of solving both again. Either
+    may be missing; the ones balanced has to make are added to the dict.
     travel_matrix: (time_m, dist_m) already fetched for these same places, to
     skip the OSRM call. Balanced passes it to its own reference solves.
 
@@ -965,7 +966,10 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     search_stops = []
     balance_ref = None
     if objective == "balanced":
-        refs = dict(references or {})
+        reused = sorted(set(references or {}) & {"cost", "fastest"})
+        # A dict passed in is filled with the references made here, so the
+        # caller can keep them (the API saves them for the next slider move).
+        refs = references if isinstance(references, dict) else {}
         for ref_objective in ("cost", "fastest"):
             if ref_objective not in refs:
                 refs[ref_objective] = solve(
@@ -981,7 +985,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
         cost_reference = refs["cost"]  # balanced starts from this plan (and may fall back to it)
         balance_ref = {"slider": balance, "best_cost_rp": refs["cost"]["total_cost"],
                        "best_finish_s": refs["fastest"]["finish_min"] * 60,
-                       "reused": sorted(set(references or {}) & {"cost", "fastest"})}
+                       "reused": reused}
 
     cost_bound = objective_bound(weights, vehicles, dist_m, starts, first_order_node)
     day_span_s = (max(hhmm_to_seconds(v["shift_end"]) for v in vehicles) - day_start_s(vehicles))

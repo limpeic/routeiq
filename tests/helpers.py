@@ -10,6 +10,7 @@ To test against the live OSRM server instead:
 
 import atexit
 import os
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,6 +26,10 @@ os.environ.setdefault("ROUTEIQ_TRAVEL_CACHE", str(ROOT / "tests" / "data" / "tra
 # same on a fast, slow, busy or sleeping machine (see routeiq/settings.py).
 # The app is unchanged.
 os.environ.setdefault("ROUTEIQ_SEARCH_SOLUTION_RATE", "12000")
+# Plans the API saves go to a throwaway database, never the app's own
+# data/routeiq.db. (One per check run; removed when the run ends.)
+_DB_DIR = tempfile.TemporaryDirectory(prefix="routeiq-checks-")
+os.environ.setdefault("ROUTEIQ_DB_PATH", str(Path(_DB_DIR.name) / "plans.db"))
 
 
 # ---- Invariants: rules EVERY plan must keep ---------------------------------
