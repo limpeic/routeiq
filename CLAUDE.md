@@ -183,8 +183,9 @@ Notes only. Don't build any of this yet.
 - Ganjil genap (odd-even plate) rules
 - Google Maps API, geocoding, caching, near-pairs matrix
 - Live road closures (drivers' Google Maps / Waze handle these)
-- `allowed_areas` per vehicle: an optional column in `vehicles.csv` listing the areas a van may serve (e.g. `Selatan;Pusat`, the same five areas as the traffic table). Orders outside a van's areas can't go on that van (OR-Tools `SetAllowedVehiclesForIndex`); an order no van may serve is skipped with that reason.
-- Manual road closures: the owner enters a closed road or area for the day (e.g. a car-free day or roadworks), and drives through it get a large time penalty or are avoided, so routes go around it. Needs OSRM route-level control (exclude or avoid), so it waits for self-hosted OSRM.
+- `allowed_areas` per vehicle: optional column in `vehicles.csv`, comma-separated (e.g. "Selatan, Barat"; the same five areas as the traffic table). Blank = the van can go anywhere. The solver keeps each van inside its allowed areas. An order no allowed van can reach is skipped with the reason "no van serves this area".
+- Manual road closures, simple version first: a closures file or form with a point, a radius and an optional time range. Orders inside a closed area are flagged, and trips passing through it get extra time. Works with the public OSRM. Routing around a specific street (needs a self-hosted OSRM) and re-planning during the day belong to the later live tracking feature.
+- A limit on how long saved plans are kept (they contain customer names and phone numbers).
 - Transfer points / cross-docking
 - Live tracking and dynamic replanning
 - AI assistant
