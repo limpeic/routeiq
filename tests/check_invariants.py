@@ -81,5 +81,7 @@ must_fail(7, "an unused van with a cost",
           lambda p: (p["routes"][idle].update(cost=5), p.update(total_cost=p["total_cost"] + 5)),
           plan=good_one, orders=one_order)
 must_fail(7, "totals that don't add up", lambda p: p.update(total_cost=p["total_cost"] + 1))
+# Rule 8: no search stopped at its time cap (checks use a solution limit).
+must_fail(8, "a search that stopped at the time cap", lambda p: p["search"].update(time_capped=1))
 
 print(f"Invariants check OK: each of {len(caught)} ways of breaking a good plan is caught by the right rule")

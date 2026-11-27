@@ -5,6 +5,8 @@ the sample CSVs). Output: a plain dict with each van's stops, times and totals.
 """
 
 import math
+import os
+import time
 
 import pandas as pd
 from ortools.constraint_solver import pywrapcp, routing_enums_pb2
@@ -12,7 +14,9 @@ from ortools.constraint_solver import pywrapcp, routing_enums_pb2
 from routeiq.links import google_maps_link, waze_link
 from routeiq.orders import included, priority, stop_details
 from routeiq.settings import (AT_RISK_TRAFFIC_WORSE_PCT, DEFAULT_SAFETY_BUFFER_MIN, DEFAULT_UNLOAD_MIN,
+                              FINISH_WEIGHTED_SEARCH_DIVISOR,
                               FINISH_TIEBREAK_RP_PER_HOUR, MAYBE_TRAFFIC_LIGHTER_PCT,
+                              SEARCH_BRANCHES_PER_SOLUTION, SEARCH_SOLUTION_RATE_ENV, SEARCH_TIME_CAP_MULTIPLE,
                               WAITING_COST_RP_PER_HOUR)
 from routeiq.traffic import area_of, normalise_area
 from routeiq.travel import get_travel_matrix
@@ -504,6 +508,33 @@ def unload_minutes(order, default_min):
     return default_min if pd.isna(value) else int(value)
 
 
+def search_solution_rate():
+    """The checks' search setting (see settings.py), or None for the app's time limit."""
+    value = os.environ.get(SEARCH_SOLUTION_RATE_ENV, "").strip()
+    return int(value) if value and int(value) > 0 else None
+
+
+def search_limits(time_limit_seconds, n_orders, finish_weighted=False):
+    """(solution limit, branch limit, time limit in seconds) for one OR-Tools search.
+
+    App: (None, None, time_limit_seconds). Checks: stop after a fixed amount
+    of work, the same on any machine: rate / n_orders solutions per second of
+    time limit (a FINISH_WEIGHTED_SEARCH_DIVISOR-th of that if the search
+    weighs or limits the last van's return: fastest's passes, balanced), or
+    SEARCH_BRANCHES_PER_SOLUTION branches per solution if no new solutions
+    turn up, with a longer time limit as a safety cap.
+    Example with rate 12.000, 5 s and 80 orders: (750, 7.500, 500).
+    """
+    rate = search_solution_rate()
+    if rate is None:
+        return None, None, time_limit_seconds
+    solutions = rate * time_limit_seconds // max(1, n_orders)
+    if finish_weighted:
+        solutions //= FINISH_WEIGHTED_SEARCH_DIVISOR
+    solutions = max(1, solutions)
+    return solutions, SEARCH_BRANCHES_PER_SOLUTION * solutions, SEARCH_TIME_CAP_MULTIPLE * time_limit_seconds
+
+
 def _route_once(travel, dist_m, demands, service, windows, penalties, weights, makespan_per_s,
                 vehicles, starts, ends, first_order_node, time_limit_seconds, cuts=None,
                 finish_by=None, initial_routes=None):
@@ -665,7 +696,18 @@ def _route_once(travel, dist_m, demands, service, windows, penalties, weights, m
     params = pywrapcp.DefaultRoutingSearchParameters()
     params.first_solution_strategy = routing_enums_pb2.FirstSolutionStrategy.PATH_CHEAPEST_ARC
     params.local_search_metaheuristic = routing_enums_pb2.LocalSearchMetaheuristic.GUIDED_LOCAL_SEARCH
-    params.time_limit.seconds = time_limit_seconds
+    # Searches that weigh the last return (makespan) or cap it (finish_by)
+    # find solutions much more slowly, so they get fewer (see settings.py).
+    solution_limit, branch_limit, seconds_limit = search_limits(
+        time_limit_seconds, len(windows), finish_weighted=makespan_per_s > 0 or finish_by is not None)
+    params.time_limit.seconds = seconds_limit
+    if solution_limit is not None:
+        params.solution_limit = solution_limit
+        # Branches have no routing parameter, so add a plain search limit.
+        # (Time, failures and solutions: left to the parameters above.)
+        unlimited = 2**62
+        routing.AddSearchMonitor(routing.solver().Limit(unlimited, branch_limit, unlimited, unlimited))
+    started = time.monotonic()
 
     solution, start_plan, taken_out = None, None, []
     if initial_routes is not None:
@@ -696,6 +738,21 @@ def _route_once(travel, dist_m, demands, service, windows, penalties, weights, m
     if solution is None:
         return None
 
+    # How the search stopped: "time" (the app's time limit), or in the
+    # checks: "solutions" or "branches" (a fixed amount of work: the same on
+    # any machine), "time cap" (ran out of time first: depends on machine
+    # speed), or "finished" (the search ended by itself before any limit).
+    if solution_limit is None:
+        search_stop = "time"
+    elif routing.solver().Solutions() >= solution_limit:
+        search_stop = "solutions"
+    elif routing.solver().Branches() >= branch_limit:
+        search_stop = "branches"
+    elif time.monotonic() - started >= 0.99 * seconds_limit:
+        search_stop = "time cap"
+    else:
+        search_stop = "finished"
+
     sequences, departs = [], []
     for v_id in range(num_vehicles):
         index = routing.Start(v_id)
@@ -708,7 +765,8 @@ def _route_once(travel, dist_m, demands, service, windows, penalties, weights, m
     # start_plan: None (none given), "unchanged", "repaired" (start_plan_removed
     # stops taken out first) or "rejected" (searched from scratch).
     return {"sequences": sequences, "departs": departs, "objective": solution.ObjectiveValue(),
-            "start_plan": start_plan, "start_plan_removed": len(taken_out) if start_plan == "repaired" else 0}
+            "start_plan": start_plan, "start_plan_removed": len(taken_out) if start_plan == "repaired" else 0,
+            "search_stop": search_stop}
 
 
 def _retime(plan, vehicles, orders, windows, service, time_m, dist_m, first_order_node, leg_factor):
@@ -901,6 +959,10 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
 
     # Balanced needs the best cost and the best finish for this day: from the
     # results it was given, or from a lowest-cost and a fastest solve now.
+    # Every OR-Tools search this call makes and how it stopped (see
+    # _route_once), reported as result["search"]. Searches inside balanced's
+    # reference solves are added from their own results.
+    search_stops = []
     balance_ref = None
     if objective == "balanced":
         refs = dict(references or {})
@@ -910,6 +972,9 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                     orders_table, vehicles_table, time_limit_seconds, default_unload_min,
                     safety_buffer_min, traffic, at_risk_worse_pct=0, maybe_lighter_pct=0,
                     objective=ref_objective, travel_matrix=(time_m, dist_m))
+                ref_search = refs[ref_objective].get("search", {})
+                search_stops += ["solutions"] * (ref_search.get("solves", 0) - ref_search.get("time_capped", 0))
+                search_stops += ["time cap"] * ref_search.get("time_capped", 0)
             ref = refs[ref_objective]
             if not ref.get("ok") or ref.get("objective") != ref_objective:
                 raise ValueError(f"references[{ref_objective!r}] must be an ok {ref_objective} result")
@@ -1009,6 +1074,7 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
                                time_limit_seconds, cuts, finish_by, hint)
             if plan is None:
                 break  # no plan this round, so no real times to improve the guess with
+            search_stops.append(plan["search_stop"])
 
             timed, leave_at, problems, overruns = _retime(plan, vehicles, orders, windows, service,
                                                           time_m, dist_m, first_order_node, leg_factor)
@@ -1222,6 +1288,12 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     return {
         "ok": True,
         "objective": objective,
+        # How the OR-Tools searches were limited: "time" (the app) or
+        # "work" (the checks, see settings.py). time_capped = searches
+        # that hit the time cap instead, so their plans depend on machine speed.
+        "search": {"limit": "work" if search_solution_rate() else "time",
+                   "solution_rate": search_solution_rate(),
+                   "solves": len(search_stops), "time_capped": search_stops.count("time cap")},
         "routes": routes,
         "skipped": skipped,
         # Left out on purpose (include = no). Not skipped, not in any total.

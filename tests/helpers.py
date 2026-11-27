@@ -20,6 +20,11 @@ TESTS_DATA = ROOT / "tests" / "data"       # data made for the checks only
 # checks) inherit these, so they run offline too.
 os.environ.setdefault("ROUTEIQ_TRAVEL_MODE", "replay")
 os.environ.setdefault("ROUTEIQ_TRAVEL_CACHE", str(ROOT / "tests" / "data" / "travel_matrix.json"))
+# Each OR-Tools search stops after a fixed amount of work (about what this Mac
+# does in the time limit) instead of a number of seconds, so plans are the
+# same on a fast, slow, busy or sleeping machine (see routeiq/settings.py).
+# The app is unchanged.
+os.environ.setdefault("ROUTEIQ_SEARCH_SOLUTION_RATE", "12000")
 
 
 # ---- Invariants: rules EVERY plan must keep ---------------------------------
@@ -63,6 +68,8 @@ def check_plan(result, orders, vehicles):
     6. Times run forwards: each stop starts after the previous stop's
        unloading plus the drive; waits are never negative.
     7. Unused vans have no stops, no km and no cost; totals add up.
+    8. With a work limit (the checks), no search stopped at its time cap
+       instead: that plan would depend on how fast the machine is.
     Each failure message starts with its rule, e.g. "[rule 3]".
     """
     global PLANS_CHECKED
@@ -126,6 +133,12 @@ def check_plan(result, orders, vehicles):
     # 7. Totals add up.
     assert result["total_cost"] == sum(r["cost"] for r in result["routes"]), "[rule 7] total cost"
     assert abs(result["total_km"] - sum(r["km"] for r in result["routes"])) < 1e-6, "[rule 7] total km"
+
+    # 8. Plans that don't depend on machine speed.
+    search = result["search"]
+    assert search["limit"] != "work" or search["time_capped"] == 0, (
+        f"[rule 8] {search['time_capped']} of {search['solves']} searches stopped at the time cap before "
+        f"finishing their work, so this plan depends on machine speed")
     PLANS_CHECKED += 1
     return result
 

@@ -39,3 +39,31 @@ AT_RISK_TRAFFIC_WORSE_PCT = 25
 # A skipped order that would then fit is labelled "MAYBE (possible if traffic
 # is light)" instead of plain skipped.
 MAYBE_TRAFFIC_LIGHTER_PCT = 25
+
+# How long each OR-Tools search runs.
+#
+# The app gives each search a time limit in seconds (time_limit_seconds), so a
+# slow, busy or sleeping machine searches less and can find a different plan.
+# The checks need the same plan on any machine, so they set this environment
+# variable (tests/helpers.py sets 12000): each search then stops after a fixed
+# amount of work, about what this Mac does in the same time. Solutions per
+# second of time limit = this rate / the number of orders (OR-Tools finds
+# about 13.000 per second on a 1-order day, 1.200 on the 11-order sample and
+# 130 with 80 orders). Unset, empty or 0 = the app's time limit.
+SEARCH_SOLUTION_RATE_ENV = "ROUTEIQ_SEARCH_SOLUTION_RATE"
+# Searches that weigh or limit the finish time (fastest's two passes,
+# balanced) are slower per solution: 1.5 to 2.5 times on the 80-order day,
+# about 6 on the sample, up to 17 on the flexible demo. They get this many
+# times fewer: like the app on big days, more than the app on small ones.
+FINISH_WEIGHTED_SEARCH_DIVISOR = 3
+# A search that finds no new solutions (a day where skipping an order is the
+# only plan) would never reach its solution limit, so it also stops after this
+# many search branches per allowed solution. Normal searches use about 7
+# (6 to 25), so this mostly ends searches that are stuck; when it ends a
+# normal one first, the work is still the same on any machine.
+SEARCH_BRANCHES_PER_SOLUTION = 10
+# In that mode the time limit becomes a safety cap this many times longer
+# (room for a machine slowed down several times), so a search that can't do
+# its work in time still ends. A search that stops at
+# the cap depends on machine speed again; results count these (time_capped).
+SEARCH_TIME_CAP_MULTIPLE = 100

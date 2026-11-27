@@ -13,6 +13,7 @@ import helpers  # offline travel times (first, before anything else)
 import datetime
 import subprocess
 import sys
+import os
 import time
 
 from helpers import Checklist, solve
@@ -80,8 +81,17 @@ with checks("8. regression: balanced at 100 is the same plan as fastest"):
     assert (b100["last_return"], b100["total_cost"]) == (fast["last_return"], fast["total_cost"]), (
         b100["last_return"], b100["total_cost"], fast["last_return"], fast["total_cost"])
 
-with checks("9. boundary: two passes finish within 2 x the time limit plus overhead"):
-    assert fast_seconds <= 2 * LIMIT + 5, fast_seconds
+with checks("9. boundary: in the app, two passes finish within 2 x the time limit plus overhead"):
+    # The app's time limits (the checks otherwise stop each search after a
+    # fixed amount of work, see helpers.py), so time a run with them.
+    os.environ["ROUTEIQ_SEARCH_SOLUTION_RATE"] = "0"
+    try:
+        t0 = time.time()
+        plan(flexible, "fastest")
+        app_seconds = time.time() - t0
+    finally:
+        os.environ["ROUTEIQ_SEARCH_SOLUTION_RATE"] = "12000"
+    assert app_seconds <= 2 * LIMIT + 5, app_seconds
 
 with checks("10. normal: the CLI says what each pass found"):
     out = subprocess.run([sys.executable, "solve.py", "--no-traffic", "--objective", "fastest",

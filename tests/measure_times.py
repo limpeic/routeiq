@@ -9,7 +9,12 @@ solves each plan needed, at the default 5 s per solve.
 import datetime
 import time
 
-import helpers  # offline travel times (run from the project root, like the checks)
+import os
+
+# Measure the app's real behaviour: searches stop at their time limit, not at
+# the checks' fixed amount of work (helpers would set that otherwise).
+os.environ["ROUTEIQ_SEARCH_SOLUTION_RATE"] = "0"
+import helpers  # noqa: E402  offline travel times (run from the project root, like the checks)
 import routeiq.solver as S
 from routeiq.orders import load_orders, load_vehicles
 from routeiq.traffic import TrafficTable

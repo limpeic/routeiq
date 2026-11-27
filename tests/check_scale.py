@@ -20,12 +20,13 @@ import time
 
 from helpers import solve
 from routeiq.orders import load_orders, load_vehicles
-from routeiq.solver import MAX_TRAFFIC_ROUNDS
+from routeiq.solver import MAX_TRAFFIC_ROUNDS, search_limits
 from routeiq.traffic import TrafficTable
 
 DATA = helpers.TESTS_DATA
 TIME_LIMIT = 10           # solver seconds per solve
 OVERHEAD = 5              # allowance for reading the matrix, re-timing, the report
+CAP = search_limits(TIME_LIMIT, 1)[-1]  # the time limit each search actually gets
 traffic = TrafficTable.from_csv(helpers.DATA / "traffic.csv", datetime.date(2026, 11, 25))  # a Wednesday
 
 summary = []
@@ -36,10 +37,12 @@ for n_orders, n_vans in [(50, 3), (80, 6)]:
     assert orders["quantity"].sum() <= vehicles["capacity"].sum()  # room for everything
 
     # Plain solve: exactly one OR-Tools run, so it must finish within its limit.
+    # (In the checks each search stops after a number of solutions, with a
+    # time cap of SEARCH_TIME_CAP_MULTIPLE x the limit; see settings.py.)
     t0 = time.time()
     plain = solve(orders, vehicles, time_limit_seconds=TIME_LIMIT, maybe_lighter_pct=0)
     seconds = time.time() - t0
-    assert seconds <= TIME_LIMIT + OVERHEAD, f"{n_orders} orders took {seconds:.1f}s"
+    assert seconds <= CAP + OVERHEAD, f"{n_orders} orders took {seconds:.1f}s"
     delivered = sum(len(r["stops"]) for r in plain["routes"])
     assert delivered >= 0.95 * n_orders, (delivered, plain["skipped"])
     assert sum(r["used"] for r in plain["routes"]) >= 2
@@ -50,7 +53,7 @@ for n_orders, n_vans in [(50, 3), (80, 6)]:
     busy = solve(orders, vehicles, time_limit_seconds=TIME_LIMIT, traffic=traffic)
     t_seconds = time.time() - t0
     runs = len(busy["traffic"]["rounds"]) * (2 if busy["skipped"] else 1)
-    assert t_seconds <= runs * TIME_LIMIT + MAX_TRAFFIC_ROUNDS * OVERHEAD, (runs, t_seconds)
+    assert t_seconds <= runs * CAP + MAX_TRAFFIC_ROUNDS * OVERHEAD, (runs, t_seconds)
     assert busy["warnings"] == [], busy["warnings"]
     # Big days rarely settle: the guesses keep missing. After a round that
     # breaks a rule, the next one must plan carefully (heaviest nearby traffic).
