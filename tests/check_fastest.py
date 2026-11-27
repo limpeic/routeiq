@@ -26,18 +26,26 @@ vehicles = load_vehicles(DATA / "vehicles.csv")
 flexible = load_orders(DATA / "orders_flexible.csv")          # every window 08:00-16:00
 any_time = orders.assign(tw_start=None, tw_end=None)
 LIMIT = 5                                                     # the CLI default
+# The flexible demo's plans are the same at 1, 2 and 5 s (the checks stop each
+# search after a fixed amount of work, see helpers.py), so 2 s keeps twice the
+# work they need and saves about 5 minutes per run.
+FLEX_LIMIT = 2
 checks = Checklist()
 
 
-def plan(day, objective, **kw):
-    return solve(day, vehicles, time_limit_seconds=LIMIT, objective=objective, maybe_lighter_pct=0, **kw)
+def plan(day, objective, limit=LIMIT, **kw):
+    return solve(day, vehicles, time_limit_seconds=limit, objective=objective, maybe_lighter_pct=0, **kw)
+
+
+def flex(objective, **kw):
+    return plan(flexible, objective, limit=FLEX_LIMIT, **kw)
 
 
 t0 = time.time()
-fast = plan(flexible, "fastest")
+fast = flex("fastest")
 fast_seconds = time.time() - t0
-others = {"cost": plan(flexible, "cost"), "distance": plan(flexible, "distance")}
-others.update({f"balanced {w}": plan(flexible, "balanced", balance=w) for w in (10, 50, 90)})
+others = {"cost": flex("cost"), "distance": flex("distance")}
+others.update({f"balanced {w}": flex("balanced", balance=w) for w in (10, 50, 90)})
 
 with checks("1. normal: on the flexible demo, fastest is back no later than any other objective"):
     later = {k: r["last_return"] for k, r in others.items() if r["finish_min"] < fast["finish_min"] - 1 / 60}
@@ -73,11 +81,11 @@ with checks("6. regression: the sample is still back 12:10 for Rp 506.893"):
 
 with checks("7. integration: with weekday traffic, valid and back no later than lowest cost"):
     traffic = TrafficTable.from_csv(DATA / "traffic.csv", datetime.date(2026, 11, 25))
-    tf, tc = plan(flexible, "fastest", traffic=traffic), plan(flexible, "cost", traffic=traffic)
+    tf, tc = flex("fastest", traffic=traffic), flex("cost", traffic=traffic)
     assert tf["warnings"] == [] and tf["finish_min"] <= tc["finish_min"], (tf["last_return"], tc["last_return"])
 
 with checks("8. regression: balanced at 100 is the same plan as fastest"):
-    b100 = plan(flexible, "balanced", balance=100)
+    b100 = flex("balanced", balance=100)
     assert (b100["last_return"], b100["total_cost"]) == (fast["last_return"], fast["total_cost"]), (
         b100["last_return"], b100["total_cost"], fast["last_return"], fast["total_cost"])
 
@@ -95,7 +103,7 @@ with checks("9. boundary: in the app, two passes finish within 2 x the time limi
 
 with checks("10. normal: the CLI says what each pass found"):
     out = subprocess.run([sys.executable, "solve.py", "--no-traffic", "--objective", "fastest",
-                          "--orders", str(DATA / "orders_flexible.csv")],
+                          "--time-limit", str(FLEX_LIMIT), "--orders", str(DATA / "orders_flexible.csv")],
                          cwd=helpers.ROOT, capture_output=True, text=True, check=True).stdout
     line = next((x for x in out.splitlines() if x.startswith("Fastest:")), None)
     assert line and "pass 1" in line and "pass 2" in line, out.splitlines()[:6]
