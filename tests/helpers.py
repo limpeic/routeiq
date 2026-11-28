@@ -27,9 +27,12 @@ os.environ.setdefault("ROUTEIQ_TRAVEL_CACHE", str(ROOT / "tests" / "data" / "tra
 # The app is unchanged.
 os.environ.setdefault("ROUTEIQ_SEARCH_SOLUTION_RATE", "12000")
 # Plans the API saves go to a throwaway database, never the app's own
-# data/routeiq.db. (One per check run; removed when the run ends.)
+# data/routeiq.db. A new, empty one for every check (always set, not
+# setdefault: run_all.py imports this file too, and one database shared by
+# the whole run let one check's saved plans change another check's answers).
+# Removed when the check ends; a server the check starts inherits it.
 _DB_DIR = tempfile.TemporaryDirectory(prefix="routeiq-checks-")
-os.environ.setdefault("ROUTEIQ_DB_PATH", str(Path(_DB_DIR.name) / "plans.db"))
+os.environ["ROUTEIQ_DB_PATH"] = str(Path(_DB_DIR.name) / "plans.db")
 
 
 # ---- Invariants: rules EVERY plan must keep ---------------------------------
