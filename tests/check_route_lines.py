@@ -23,7 +23,7 @@ from pathlib import Path
 import requests
 
 import routeiq.travel as travel
-from helpers import Checklist, check_plan, solve
+from helpers import Checklist, FakeResponse, check_plan, records, solve
 from routeiq.orders import load_orders, load_vehicles
 
 warnings.filterwarnings("ignore", message=".*httpx.*")
@@ -62,10 +62,6 @@ def passes_in_order(line, points, within_m=300):
     return True
 
 
-def records(table):
-    return json.loads(table.to_json(orient="records"))
-
-
 def post(orders_table=orders, vehicles_table=vehicles, **options):
     options = {"traffic": False, "time_limit_seconds": 1, **options}
     response = client.post("/api/plan", json={"orders": records(orders_table), "vehicles": records(vehicles_table),
@@ -81,16 +77,6 @@ def van_points(result, v, orders_table=orders, vehicles_table=vehicles):
     return ([(float(van["start_lat"]), float(van["start_lng"]))]
             + [where[s["order_id"]] for s in result["routes"][v]["stops"]]
             + [(float(van["end_lat"]), float(van["end_lng"]))])
-
-
-class FakeResponse:
-    def __init__(self, status=200, body=None, text=""):
-        self.status_code, self._body, self.text = status, body, text
-
-    def json(self):
-        if self._body is None:
-            raise ValueError("not JSON")
-        return self._body
 
 
 class live:

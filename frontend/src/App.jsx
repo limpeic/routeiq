@@ -6,7 +6,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, compareChoices, getOptions, planUpload } from "./api.js";
 import {
-  FALLBACK_OBJECTIVES, choiceOptions, compareMessageKey, loadChoice, planName, saveChoice, waitingObjective,
+  FALLBACK_OBJECTIVES, choiceOptions, compareMessageKey, loadChoice, planName, saveChoice,
 } from "./choice.js";
 import ObjectiveChoice from "./components/ObjectiveChoice.jsx";
 import PlanSummary from "./components/PlanSummary.jsx";
@@ -84,7 +84,7 @@ export default function App() {
       return;
     }
     saveChoice(choice); // remembered for next time
-    const message = objectives.find((o) => o.name === waitingObjective(choice))?.waiting_message;
+    const message = objectives.find((o) => o.name === choiceOptions(choice).objective)?.waiting_message;
     await withWaiting(message, async () => {
       const options = { ...choiceOptions(choice), date, traffic };
       const plan = await planUpload({ ordersFile, vansFile, options });

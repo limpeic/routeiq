@@ -4,8 +4,8 @@
 // { choice: "custom", balance: 70 }. It is kept in the browser's
 // localStorage, a small store that stays between visits on this browser.
 
-export const MAIN_CHOICES = ["cost", "balanced", "fastest"];
-export const DEFAULT_CHOICE = { choice: "cost" };
+const MAIN_CHOICES = ["cost", "balanced", "fastest"];
+const DEFAULT_CHOICE = { choice: "cost" };
 const STORAGE_KEY = "routeiq.choice";
 const CARD_BALANCE = 50; // the Balanced button (and card) mixes cost and finish 50/50
 
@@ -52,19 +52,18 @@ export function choiceOptions(choice) {
   return { objective: choice.choice };
 }
 
-// Which objective's waiting message to show while planning.
-export function waitingObjective(choice) {
-  return choiceOptions(choice).objective;
+// An objective's label from the server's list ("cost" -> "Cheapest").
+export function objectiveLabel(objectives, name) {
+  return objectives.find((o) => o.name === name)?.label ?? name;
 }
 
 // A plan's name, from the plan itself (it may come from a Compare card).
 export function planName(plan, objectives) {
-  const label = (name) => objectives.find((o) => o.name === name)?.label ?? name;
   if (plan.objective === "balanced") {
     const slider = plan.balanced?.slider;
-    return slider === CARD_BALANCE ? label("balanced") : `Custom mix (${slider})`;
+    return slider === CARD_BALANCE ? objectiveLabel(objectives, "balanced") : `Custom mix (${slider})`;
   }
-  return label(plan.objective);
+  return objectiveLabel(objectives, plan.objective);
 }
 
 // Which compare waiting message fits the plan on screen (see the API's

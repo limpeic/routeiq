@@ -3,15 +3,13 @@
 import { describe, expect, test } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { fakeServer } from "./test/fakeServer.js";
-import { openPage, plan } from "./test/page.jsx";
+import { copy, openPage, plan } from "./test/page.jsx";
 import planCost from "./test/fixtures/plan_cost_sample.json";
 import planSkipped from "./test/fixtures/plan_skipped.json";
 import { VAN_COLOURS, mapLayers, vanColour } from "./mapData.js";
 import RouteMap from "./components/RouteMap.jsx";
 import StopPopup from "./components/StopPopup.jsx";
 
-// A copy of a plan with some changes, so the fixture itself stays untouched.
-const copy = (value) => JSON.parse(JSON.stringify(value));
 
 describe("map data", () => {
   test("1. normal: one layer per used van, in van order, each with its own colour", () => {

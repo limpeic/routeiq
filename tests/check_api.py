@@ -11,17 +11,12 @@ import helpers  # offline travel times (first, before anything else)
 
 import json
 import os
-import socket
-import subprocess
-import sys
 import tempfile
-import time
 from pathlib import Path
 
-import pandas as pd
 import requests
 
-from helpers import Checklist, check_plan, solve
+from helpers import Checklist, check_plan, records, solve, start_server
 from routeiq.orders import load_orders, load_vehicles
 
 DATA = helpers.DATA
@@ -39,11 +34,6 @@ try:
     client = TestClient(app)
 except ImportError as exc:  # before the API exists: every scenario fails clearly
     client, MAX_TIME_LIMIT_SECONDS, import_error = None, 30, exc
-
-
-def records(table):
-    """A DataFrame as the JSON a browser would send: blanks become null."""
-    return json.loads(table.to_json(orient="records"))
 
 
 def body(orders_table=orders, vehicles_table=vehicles, **options):
@@ -156,24 +146,9 @@ with checks("11. failure: travel times unavailable gives 503 with the reason"):
     assert data["error"] == "travel_unavailable" and "no saved travel time" in data["message"], data
 
 with checks("12. integration: a real uvicorn server answers /api/health"):
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    server = subprocess.Popen([sys.executable, "-m", "uvicorn", "routeiq.api:app", "--port", str(port)],
-                              cwd=helpers.ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    try:
-        for _ in range(50):
-            try:
-                answer = requests.get(f"http://127.0.0.1:{port}/api/health", timeout=1)
-                break
-            except requests.ConnectionError:
-                time.sleep(0.2)
-        else:
-            raise AssertionError(f"server did not start: {server.stderr.read1().decode()[:300] if server.poll() is not None else ''}")
+    with start_server() as base:
+        answer = requests.get(f"{base}/api/health", timeout=5)
         assert answer.status_code == 200 and answer.json()["status"] == "ok", answer.text
-    finally:
-        server.terminate()
-        server.wait(timeout=10)
 
 with checks("13. normal: GET /api/options lists the objectives as the page shows them, Cheapest is the default"):
     assert client is not None, f"routeiq.api is missing: {import_error}"

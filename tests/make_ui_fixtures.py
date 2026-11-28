@@ -17,20 +17,16 @@ import helpers  # offline travel times, fixed search work, a throwaway database 
 import json
 import sys
 import warnings
-from pathlib import Path
 
 warnings.filterwarnings("ignore", message=".*httpx.*")
 from fastapi.testclient import TestClient  # noqa: E402
 
+from helpers import records  # noqa: E402
 from routeiq.api import app  # noqa: E402
 from routeiq.orders import load_orders, load_vehicles  # noqa: E402
 
 OUT = helpers.ROOT / "frontend" / "src" / "test" / "fixtures"
 DATE = "2026-11-25"   # a Wednesday; fixed so the files don't change from day to day
-
-
-def records(table):
-    return json.loads(table.to_json(orient="records"))
 
 
 def shorten(value):

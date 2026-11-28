@@ -196,3 +196,60 @@ class Checklist:
         # A function (lambda) is only called now, once everything passed, so it
         # may use values that a failing scenario would not have.
         print(summary() if callable(summary) else summary)
+
+
+# ---- Shared tools for the API, frontend and browser checks -------------------
+
+import json  # noqa: E402
+import socket  # noqa: E402
+import subprocess  # noqa: E402
+import time  # noqa: E402
+
+
+def records(table):
+    """A pandas table as the JSON rows a browser would send (blanks become null)."""
+    return json.loads(table.to_json(orient="records"))
+
+
+class FakeResponse:
+    """A stand-in for a requests.Response, for checks that replace requests.get."""
+
+    def __init__(self, status=200, body=None, text=""):
+        self.status_code, self._body, self.text = status, body, text
+
+    def json(self):
+        if self._body is None:
+            raise ValueError("not JSON")
+        return self._body
+
+
+@contextlib.contextmanager
+def start_server(env=None, wait_s=20):
+    """Run a real uvicorn server on a free port; gives its base URL, and stops it after.
+
+    with start_server() as base:
+        requests.get(f"{base}/api/health")
+    """
+    import requests
+    with socket.socket() as s:            # port 0: the system picks a free one
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = subprocess.Popen([sys.executable, "-m", "uvicorn", "routeiq.api:app", "--port", str(port)],
+                              cwd=ROOT, env={**os.environ, **(env or {})},
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    base = f"http://127.0.0.1:{port}"
+    try:
+        deadline = time.monotonic() + wait_s
+        while True:
+            try:
+                if requests.get(f"{base}/api/health", timeout=1).ok:
+                    break
+            except requests.ConnectionError:
+                pass
+            if server.poll() is not None or time.monotonic() > deadline:
+                raise AssertionError(f"server did not start: {server.stderr.read().decode()[-300:]}")
+            time.sleep(0.2)
+        yield base
+    finally:
+        server.terminate()
+        server.wait(timeout=10)

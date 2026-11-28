@@ -21,7 +21,7 @@ import tempfile
 import warnings
 from pathlib import Path
 
-from helpers import Checklist, check_plan, solve
+from helpers import Checklist, check_plan, records, solve
 from routeiq.orders import load_orders, load_vehicles
 
 warnings.filterwarnings("ignore", message=".*httpx.*")
@@ -38,10 +38,6 @@ client = TestClient(api.app)
 tmp = tempfile.TemporaryDirectory()
 DB = Path(tmp.name) / "plans.db"
 os.environ["ROUTEIQ_DB_PATH"] = str(DB)
-
-
-def records(table):
-    return json.loads(table.to_json(orient="records"))
 
 
 def body(orders_table=orders, vehicles_table=vehicles, **options):

@@ -84,7 +84,7 @@ def inputs_key(orders, vehicles, options, traffic=None):
         # doesn't make a weekday plan out of date.
         "traffic": None if traffic is None else [traffic.day_type, traffic.rows],
     }
-    text = json.dumps(parts, sort_keys=True, default=_plain)
+    text = json.dumps(parts, sort_keys=True, default=plain)
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -94,29 +94,23 @@ def save(kind, result, request, key):
         cursor = db.execute(
             "INSERT INTO plans (created_at, kind, objective, inputs_key, request, result) VALUES (?, ?, ?, ?, ?, ?)",
             (datetime.datetime.now().isoformat(timespec="seconds"), kind, result["objective"], key,
-             json.dumps(request, default=_plain), json.dumps(result, default=_plain)))
+             json.dumps(request, default=plain), json.dumps(result, default=plain)))
         return cursor.lastrowid
 
 
-def find_reference(key, objective):
-    """The newest saved plan (asked for or reference) with this inputs key
-    and objective, or None."""
-    with closing(_connect()) as db:
-        row = db.execute("SELECT result FROM plans WHERE inputs_key = ? AND objective = ? ORDER BY id DESC LIMIT 1",
-                         (key, objective)).fetchone()
-    return None if row is None else json.loads(row["result"])
-
-
-def find_card(key, objective, at_risk_pct, maybe_pct, balance=None):
-    """The newest saved plan (asked for or reference) that can be shown as a
-    card: same inputs key and objective, the same AT RISK and MAYBE settings
-    (they change the labels), and for balanced the same slider. Or None."""
+def find_plan(key, objective, labels=None, balance=None):
+    """The newest saved plan (asked for or reference) with this inputs key and
+    objective, or None. Used two ways:
+      - balanced's comparison plans: any labels will do (labels=None);
+      - Compare cards: the same AT RISK and MAYBE settings, labels=(at_risk_pct,
+        maybe_pct), as they change the labels; for balanced also the same slider.
+    """
     with closing(_connect()) as db:
         found = db.execute("SELECT id, request, result FROM plans WHERE inputs_key = ? AND objective = ? "
                            "ORDER BY id DESC", (key, objective)).fetchall()
     for row in found:
         options, result = json.loads(row["request"])["options"], json.loads(row["result"])
-        if (options.get("at_risk_pct"), options.get("maybe_pct")) != (at_risk_pct, maybe_pct):
+        if labels is not None and (options.get("at_risk_pct"), options.get("maybe_pct")) != tuple(labels):
             continue
         if balance is not None and (result.get("balanced") or {}).get("slider") != balance:
             continue
@@ -155,7 +149,7 @@ def _summary(row):
             "total_km": result["total_km"], "last_return": result["last_return"]}
 
 
-def _plain(value):
+def plain(value):
     """Dates as text and numpy numbers as plain numbers, for JSON."""
     if isinstance(value, (datetime.date, datetime.datetime)):
         return value.isoformat()

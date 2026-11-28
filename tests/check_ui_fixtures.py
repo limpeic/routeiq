@@ -10,7 +10,6 @@ against old answers. To update them: .venv/bin/python tests/make_ui_fixtures.py
 
 import helpers  # (first, like every check)
 
-import json
 
 import make_ui_fixtures
 from helpers import Checklist

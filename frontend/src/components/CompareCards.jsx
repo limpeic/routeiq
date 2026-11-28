@@ -1,11 +1,11 @@
 // "Compare with other options": one card per option, side by side.
+import { objectiveLabel } from "../choice.js";
 import { rupiah, km } from "../format.js";
 
 const CARD_ORDER = ["cost", "balanced", "fastest"];
 
 export default function CompareCards({ choices, objectives, shownId, yoursName, onShow }) {
-  const label = (name) => objectives.find((o) => o.name === name)?.label ?? name;
-  const cards = CARD_ORDER.map((name) => ({ name, title: label(name), plan: choices.cards[name] }));
+  const cards = CARD_ORDER.map((name) => ({ name, title: objectiveLabel(objectives, name), plan: choices.cards[name] }));
   if (choices.yours) {
     cards.push({ name: "yours", title: `Your plan (${yoursName})`, plan: choices.yours });
   }

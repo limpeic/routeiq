@@ -6,13 +6,12 @@ import { describe, expect, test } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { fakeServer } from "./test/fakeServer.js";
-import { openPage, plan } from "./test/page.jsx";
+import { copy, openPage, plan } from "./test/page.jsx";
 import planLabels from "./test/fixtures/plan_labels.json";
 import planCost from "./test/fixtures/plan_cost_sample.json";
 import VanPanels from "./components/VanPanels.jsx";
 import SkippedLists from "./components/SkippedLists.jsx";
 
-const copy = (value) => JSON.parse(JSON.stringify(value));
 const panel = (name) => screen.getByRole("article", { name });
 // A stop's row in a panel, found by its "number. customer" button.
 const stopRow = (name) => screen.getByRole("button", { name }).closest("li");

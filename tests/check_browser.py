@@ -10,18 +10,13 @@ a person: upload the sample files, plan, compare, and come back later.
 
 import helpers  # offline travel times, fixed search work, a throwaway database (first)
 
-import os
-import socket
 import subprocess
-import sys
 import tempfile
-import time
 from pathlib import Path
 
-import requests
 from playwright.sync_api import expect, sync_playwright
 
-from helpers import Checklist
+from helpers import Checklist, start_server
 
 FRONTEND = helpers.ROOT / "frontend"
 checks = Checklist()
@@ -33,29 +28,11 @@ BLANK_PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108060
 WAIT_MS = 240_000   # Compare plans fastest and balanced: allow a slow machine
 
 
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
-
-
 build = subprocess.run(["npx", "vite", "build", "--outDir", str(DIST), "--emptyOutDir"], cwd=FRONTEND,
                        capture_output=True, text=True)
 assert build.returncode == 0, build.stderr[-800:]
-port = free_port()
-base = f"http://127.0.0.1:{port}"
-server = subprocess.Popen([sys.executable, "-m", "uvicorn", "routeiq.api:app", "--port", str(port)],
-                          cwd=helpers.ROOT, env={**os.environ, "ROUTEIQ_FRONTEND_DIST": str(DIST)},
-                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 errors = []
-try:
-    for _ in range(100):
-        try:
-            if requests.get(f"{base}/api/health", timeout=1).ok:
-                break
-        except requests.ConnectionError:
-            time.sleep(0.2)
-
+with start_server({"ROUTEIQ_FRONTEND_DIST": str(DIST)}) as base:
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page()
@@ -248,9 +225,6 @@ try:
             expect(phone.get_by_role("region", name="Please check")).to_contain_text("lost its leading 0")
 
         browser.close()
-finally:
-    server.terminate()
-    server.wait(timeout=10)
 
 checks.finish(lambda: "Browser check OK: phone size, plan, map (lines, stops, popup links), van panels (labels, explanations, highlight), compare (3 cards, same plan as Cheapest), remembered choice, "
                       "problem list, no page errors")

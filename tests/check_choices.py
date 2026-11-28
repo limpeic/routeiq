@@ -16,10 +16,9 @@ the same order for every van), so the page can say "Same plan as Cheapest".
 
 import helpers  # offline travel times, a throwaway database (first)
 
-import json
 import warnings
 
-from helpers import Checklist, check_plan, solve
+from helpers import Checklist, check_plan, records, solve
 from routeiq.orders import load_orders, load_vehicles
 from routeiq.travel import TravelMatrixError
 
@@ -35,10 +34,6 @@ flexible = load_orders(DATA / "orders_flexible.csv")
 client = TestClient(api.app)
 checks = Checklist()
 CARDS = ("cost", "balanced", "fastest")
-
-
-def records(table):
-    return json.loads(table.to_json(orient="records"))
 
 
 def plan(day=orders, **options):

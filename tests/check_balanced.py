@@ -13,10 +13,7 @@ import helpers  # offline travel times (first, before anything else)
 
 import datetime
 import inspect
-import subprocess
 import sys
-import tempfile
-from pathlib import Path
 
 import routeiq.solver as solver_module
 from helpers import Checklist, solve

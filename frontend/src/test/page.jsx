@@ -33,3 +33,6 @@ export function sentOptions(server) {
   const sent = server.requests("/api/plan/upload");
   return JSON.parse(sent[sent.length - 1].init.body.get("options"));
 }
+
+// A copy of a fixture to change in one test, so the fixture itself stays untouched.
+export const copy = (value) => JSON.parse(JSON.stringify(value));

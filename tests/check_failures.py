@@ -20,19 +20,10 @@ from pathlib import Path
 import requests
 
 import routeiq.travel as travel
+from helpers import FakeResponse
 from routeiq.travel import TravelMatrixError, get_travel_matrix
 
 POINTS = [(-6.2443, 106.7980), (-6.1951, 106.8209)]  # Blok M kitchen, Grand Indonesia
-
-
-class FakeResponse:
-    def __init__(self, status=200, body=None, text=""):
-        self.status_code, self._body, self.text = status, body, text
-
-    def json(self):
-        if self._body is None:
-            raise ValueError("not JSON")
-        return self._body
 
 
 def live_call_fails_with(fake_get, *expected_words):

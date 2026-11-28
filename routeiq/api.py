@@ -150,12 +150,15 @@ OBJECTIVE_INFO = [
 
 # "Compare with other options": what is left to plan depends on the first
 # choice (see plan_choices). Keyed by the first plan's objective; "other" is
-# Shortest distance or a slider value other than 50.
+# Shortest distance or a slider value other than 50. Times measured with
+# `tests/measure_times.py --compare` (5 s limit; sample and 80 orders, with
+# and without traffic): after cost 15 to 35 s, after fastest 10 to 40 s, after
+# balanced 0 s, other 20 to 56 s; rounded up a little.
 COMPARE_WAITING_MESSAGES = {
-    "cost": "Planning the fastest and balanced options, usually 10 to 60 seconds",
-    "fastest": "Planning the cheapest and balanced options, usually 5 to 40 seconds",
+    "cost": "Planning the fastest and balanced options, usually 15 to 40 seconds",
+    "fastest": "Planning the cheapest and balanced options, usually 10 to 45 seconds",
     "balanced": "Loading the cheapest and fastest options (already planned)",
-    "other": "Planning the three options, usually 5 to 100 seconds",
+    "other": "Planning the three options, usually 20 to 60 seconds",
 }
 
 
@@ -289,8 +292,8 @@ def plan_choices(payload=Body(None)):
     slot = {"cost": "cost", "fastest": "fastest"}.get(first["objective"])
     if first["objective"] == "balanced" and (first.get("balanced") or {}).get("slider") == CARD_BALANCE:
         slot = "balanced"
-    cards = {name: first if name == slot else store.find_card(
-        key, name, *labels, balance=CARD_BALANCE if name == "balanced" else None) for name in CARDS}
+    cards = {name: first if name == slot else store.find_plan(
+        key, name, labels, balance=CARD_BALANCE if name == "balanced" else None) for name in CARDS}
 
     made = []
     for name in ("cost", "fastest", "balanced"):
@@ -358,7 +361,7 @@ def _plan(orders, vehicles, options):
     references = None
     if options["objective"] == "balanced":
         references = {name: found for name in ("cost", "fastest")
-                      if (found := store.find_reference(key, name)) is not None}
+                      if (found := store.find_plan(key, name)) is not None}
     result = _make(orders, vehicles, options, request, traffic, key, "plan", references)
     if not result["ok"]:
         return _no_plan(result)
@@ -369,7 +372,7 @@ def _prepare(orders, vehicles, options):
     """(request to save, traffic table or None, inputs key). Takes "date" and
     "traffic" out of options, which leaves solve()'s own parameters."""
     request = {"orders": store.table_records(orders), "vehicles": store.table_records(vehicles),
-               "options": {API_NAMES.get(k, k): store._plain(v) if k == "date" else v for k, v in options.items()}}
+               "options": {API_NAMES.get(k, k): store.plain(v) if k == "date" else v for k, v in options.items()}}
     date, use_traffic = options.pop("date"), options.pop("traffic")
     traffic = TrafficTable.from_csv(TRAFFIC_TABLE, date) if use_traffic else None
     key = store.inputs_key(orders, vehicles, {**options, "date": date, "traffic": use_traffic}, traffic)

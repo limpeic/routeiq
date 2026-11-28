@@ -1,9 +1,9 @@
 {
  "compare_waiting_messages": {
   "balanced": "Loading the cheapest and fastest options (already planned)",
-  "cost": "Planning the fastest and balanced options, usually 10 to 60 seconds",
-  "fastest": "Planning the cheapest and balanced options, usually 5 to 40 seconds",
-  "other": "Planning the three options, usually 5 to 100 seconds"
+  "cost": "Planning the fastest and balanced options, usually 15 to 40 seconds",
+  "fastest": "Planning the cheapest and balanced options, usually 10 to 45 seconds",
+  "other": "Planning the three options, usually 20 to 60 seconds"
  },
  "defaults": {
   "at_risk_pct": 25,
