@@ -154,3 +154,29 @@ button.primary { background: var(--accent); color: white; border-color: var(--ac
   .choices .choice { flex: 1 1 30%; }
   .choice span { width: 100%; min-width: 0; padding: 10px 8px; }
 }
+
+/* ---- Tabs and My vans ---- */
+.tabs { display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 2px solid var(--line); }
+.tabs [role="tab"] { border: none; border-radius: 8px 8px 0 0; background: none; font-weight: 600; color: var(--muted);
+                     margin-bottom: -2px; border-bottom: 3px solid transparent; }
+.tabs [role="tab"][aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+.vans-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-weight: 600; }
+.file-choice { display: grid; gap: 4px; font-weight: 600; }
+.vans-page { background: white; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px;
+             display: grid; gap: 12px; }
+.vans-page h2, .vans-page h3 { margin: 0; }
+.vans-page p { margin: 0; }
+.notice { color: var(--accent); font-weight: 600; }
+.van-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.van-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; border: 1px solid var(--line);
+           border-radius: 10px; padding: 10px 12px; }
+.van-row.off { background: #f6f7f9; color: var(--muted); }
+.van-info { flex: 1 1 200px; }
+.switch { display: flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; }
+.switch input { width: 22px; height: 22px; }
+.buttons, .confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.van-form, .import { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; }
+.van-form .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px 16px; }
+.van-form label, .import label { display: grid; gap: 4px; font-weight: 600; font-size: 0.95rem; }
+.van-form input, .van-form select { font: inherit; padding: 8px; min-height: 40px; box-sizing: border-box; }
+.import button, .van-form .buttons button { justify-self: start; }

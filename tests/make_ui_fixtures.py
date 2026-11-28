@@ -76,6 +76,19 @@ def make():
     response = plan(bad)
     assert response.status_code == 400, response.text[:200]
     out["problems_400.json"] = response.json()
+    # My vans: import the sample vans, add a spare van that is switched off.
+    with open(helpers.DATA / "vehicles.csv", "rb") as vans_file:
+        out["vans_import.json"] = client.post("/api/vans/import", files={"vans_file": ("vehicles.csv", vans_file)}).json()
+    spare = dict(records(vehicles)[0], vehicle_id="V3", name="Van 3 (spare)", capacity=25, available=False)
+    client.post("/api/vans", json=spare)
+    out["vans.json"] = client.get("/api/vans").json()
+    out["van_problems_400.json"] = client.post("/api/vans", json=dict(spare, vehicle_id="V9", capacity=0,
+                                                                       shift_start="17:00", shift_end="07:00")).json()
+    for van in ("V1", "V2", "V3"):
+        client.delete(f"/api/vans/{van}")
+    with open(helpers.DATA / "orders.csv", "rb") as orders_file:
+        out["no_vans_400.json"] = client.post("/api/plan/upload", files={"orders_file": ("orders.csv", orders_file)},
+                                              data={"options": json.dumps({"date": DATE})}).json()
     return {name: shorten(answer) for name, answer in out.items()}
 
 

@@ -178,6 +178,10 @@ def clean_records(records, kind, columns=None):
                 r[column] = _number(value, thousands=False)
             elif isinstance(value, str):
                 r[column] = value.strip()
+        if kind == "vehicles":
+            who = f"Van {r.get('vehicle_id')}" if r.get("vehicle_id") else f"Van on row {row_number}"
+            for prefix in ("start_", "end_"):
+                _coordinates_from_link(r, who, problems, prefix)
         if kind == "orders":
             who = f"Order {r.get('order_id')}" if r.get("order_id") else f"Order on row {row_number}"
             _coordinates_from_link(r, who, problems)
@@ -187,8 +191,9 @@ def clean_records(records, kind, columns=None):
                                 f"from numbers); it may need to be 0{phone}")
     if problems:
         raise InputProblems(kind, problems)
-    for column in ("lat", "lng"):
-        if kind == "orders" and any(column in r for r in records) and column not in columns:
+    filled = ("lat", "lng") if kind == "orders" else ("start_lat", "start_lng", "end_lat", "end_lng")
+    for column in filled:          # columns filled from a link, when the file had only the link
+        if any(column in r for r in records) and column not in columns:
             columns.append(column)
     frame = pd.DataFrame(records, columns=columns)
     for column in COORDINATE_COLUMNS + AMOUNT_COLUMNS + DECIMAL_COLUMNS:
@@ -298,11 +303,16 @@ def is_link(value):
     return isinstance(value, str) and bool(re.search(r"(google\.|goo\.gl|https?://|maps\.app)", value))
 
 
-def _coordinates_from_link(r, who, problems):
-    """Fill lat/lng from a maps_link column, or from a link pasted into lat/lng."""
-    link = next((r.get(c) for c in ("lat", "lng") if is_link(r.get(c))), None)
-    if link is None and (blank(r.get("lat")) or blank(r.get("lng"))) and r.get("maps_link"):
-        link = r["maps_link"]
+def _coordinates_from_link(r, who, problems, prefix=""):
+    """Fill lat/lng from a maps_link column, or from a link pasted into lat/lng.
+
+    prefix: "" for an order (lat, lng, maps_link); "start_" or "end_" for a
+    van (start_lat, start_lng, start_maps_link, and the same for end).
+    """
+    lat, lng, link_column = f"{prefix}lat", f"{prefix}lng", f"{prefix}maps_link"
+    link = next((r.get(c) for c in (lat, lng) if is_link(r.get(c))), None)
+    if link is None and (blank(r.get(lat)) or blank(r.get(lng))) and r.get(link_column):
+        link = r[link_column]
     if link is None:
         return
     host = urllib.parse.urlparse(link if "://" in link else "https://" + link).netloc.lower()
@@ -314,4 +324,4 @@ def _coordinates_from_link(r, who, problems):
         problems.append(f"{who}: no coordinates found in the link {link}. Use a link with @lat,lng in it "
                         f"(or type the coordinates).")
     else:
-        r["lat"], r["lng"] = point
+        r[lat], r[lng] = point

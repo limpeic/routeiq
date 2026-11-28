@@ -58,11 +58,22 @@ with start_server({"ROUTEIQ_FRONTEND_DIST": str(DIST)}) as base:
             page.get_by_role("button", name="Advanced").click()
             expect(page.get_by_text("Shortest distance")).not_to_be_visible()
 
+        with checks("V0. normal: with no vans saved the plan form says how to add them; importing the vans fixes it"):
+            page.goto(base)
+            line = page.get_by_test_id("vans-line")
+            expect(line).to_contain_text("No vans yet. Add your vans on My vans, or import a vans file there.")
+            line.get_by_role("button", name="Go to My vans").click()
+            my_vans = page.get_by_role("region", name="My vans")
+            my_vans.get_by_label("Vans file (CSV or Excel)").set_input_files(helpers.DATA / "vehicles.csv")
+            my_vans.get_by_role("button", name="Import").click()
+            expect(my_vans).to_contain_text("Imported: added V1, V2.")
+            page.get_by_role("tab", name="Plan").click()
+            expect(line).to_contain_text("Vans: 2 of 2 available today")
+
         with checks("1. normal: a first visit picks Cheapest; the sample plans with the waiting message shown"):
             page.goto(base)
             expect(page.get_by_role("radio", name="Cheapest")).to_be_checked()
-            page.get_by_label("Orders file").set_input_files(helpers.DATA / "orders.csv")
-            page.get_by_label("Vans file", exact=False).set_input_files(helpers.DATA / "vehicles.csv")
+            page.get_by_label("Orders file").set_input_files(helpers.DATA / "orders.csv")   # the saved vans
             page.get_by_label("Date").fill("2026-11-25")
             page.get_by_role("button", name="Plan routes").click()
             expect(page.get_by_role("status")).to_contain_text("Planning routes")
@@ -122,7 +133,10 @@ with start_server({"ROUTEIQ_FRONTEND_DIST": str(DIST)}) as base:
             # The demo day with every label (see check_demo.py).
             page.get_by_role("radio", name="Cheapest").check()
             page.get_by_label("Orders file").set_input_files(helpers.DATA / "orders_labels.csv")
-            page.get_by_label("Vans file", exact=False).set_input_files(helpers.DATA / "vehicles_labels.csv")
+            page.get_by_role("button", name="Advanced").click()      # its vans file, for this plan only
+            page.get_by_label("Use a different vans file for this plan only").set_input_files(
+                helpers.DATA / "vehicles_labels.csv")
+            expect(page.get_by_test_id("vans-line")).to_contain_text("from vehicles_labels.csv, for this plan only")
             page.get_by_label("Date").fill("2026-11-25")   # (the reload in 3 set it back to today)
             page.get_by_role("button", name="Plan routes").click()
             vans = page.get_by_role("region", name="Vans")
@@ -151,6 +165,31 @@ with start_server({"ROUTEIQ_FRONTEND_DIST": str(DIST)}) as base:
             expect(marker).to_have_attribute("title", "2. Mall Kelapa Gading (Van 2 (EV))")
             expect(area.locator(".leaflet-popup")).to_contain_text("2. Mall Kelapa Gading")
             expect(marker).to_be_in_viewport()          # the page scrolled the map into view
+
+        with checks("V1. normal: add a van with the form, switch Van 2 off; the next plan uses Van 1 and the new van"):
+            page.get_by_label("Use a different vans file for this plan only").set_input_files([])   # back to saved vans
+            page.get_by_role("tab", name="My vans").click()
+            my_vans = page.get_by_role("region", name="My vans")
+            my_vans.get_by_role("button", name="Add a van").click()
+            form = page.get_by_role("form", name="Van details")
+            for label, value in [("Van ID", "V3"), ("Name", "Van 3 (scooter)"), ("Capacity (boxes)", "12"),
+                                 ("Start latitude", "-6.2443"), ("Start longitude", "106.798"),
+                                 ("End latitude", "-6.1786"), ("End longitude", "106.8686"),
+                                 ("Cost per km (Rp)", "700"), ("Driver cost per hour (Rp)", "30000")]:
+                form.get_by_label(label, exact=True).fill(value)
+            form.get_by_role("button", name="Save van").click()
+            expect(my_vans.get_by_role("listitem", name="Van 3 (scooter)")).to_be_visible()
+            my_vans.get_by_role("listitem", name="Van 2 (EV)").get_by_role("switch").click()
+            expect(my_vans.get_by_role("listitem", name="Van 2 (EV)").get_by_role("switch")).not_to_be_checked()
+            page.get_by_role("tab", name="Plan").click()
+            expect(page.get_by_test_id("vans-line")).to_contain_text("Vans: 2 of 3 available today")
+            page.get_by_label("Orders file").set_input_files(helpers.DATA / "orders.csv")
+            page.get_by_role("button", name="Plan routes").click()
+            panels = page.get_by_role("region", name="Vans")
+            # Wait for the new plan itself (the plan before it also had two vans).
+            expect(panels.get_by_role("article", name="Van 3 (scooter)")).to_be_visible(timeout=WAIT_MS)
+            expect(panels.get_by_role("article")).to_have_count(2)
+            expect(panels.get_by_role("article", name="Van 2 (EV)")).to_have_count(0)
 
         with checks("6. invariants: the page only talks to our server (and the map tiles)"):
             assert not elsewhere, elsewhere
@@ -184,7 +223,9 @@ with start_server({"ROUTEIQ_FRONTEND_DIST": str(DIST)}) as base:
 
         with checks("P2. phone: a planned day fits the screen width, panels one under the other"):
             phone.get_by_label("Orders file").set_input_files(helpers.DATA / "orders_labels.csv")
-            phone.get_by_label("Vans file", exact=False).set_input_files(helpers.DATA / "vehicles_labels.csv")
+            phone.get_by_role("button", name="Advanced").click()
+            phone.get_by_label("Use a different vans file for this plan only").set_input_files(
+                helpers.DATA / "vehicles_labels.csv")
             phone.get_by_label("Date").fill("2026-11-25")
             phone.get_by_role("button", name="Plan routes").click()
             expect(phone.get_by_role("region", name="Vans")).to_be_visible(timeout=WAIT_MS)
@@ -223,6 +264,13 @@ with start_server({"ROUTEIQ_FRONTEND_DIST": str(DIST)}) as base:
 
         with checks("P6. normal: input warnings show next to the plan"):
             expect(phone.get_by_role("region", name="Please check")).to_contain_text("lost its leading 0")
+
+        with checks("P7. phone: My vans fits the screen; switches and buttons are easy to tap"):
+            phone.get_by_role("tab", name="My vans").click()
+            expect(phone.get_by_role("region", name="My vans").get_by_role("listitem")).to_have_count(3)
+            assert sideways(phone) <= 0, sideways(phone)
+            assert not too_small(phone, ".vans-page button, .switch, [role=tab]", 44), \
+                too_small(phone, ".vans-page button, .switch, [role=tab]", 44)
 
         browser.close()
 

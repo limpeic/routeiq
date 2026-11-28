@@ -28,7 +28,10 @@ describe("planning", () => {
     await user.clear(screen.getByLabelText("Date"));
     await user.type(screen.getByLabelText("Date"), "2026-12-01");
     await user.click(screen.getByLabelText("Use traffic factors"));
-    await user.upload(screen.getByLabelText(/Vans file/), new File(["x"], "vans.csv", { type: "text/csv" }));
+    // A vans file for this plan only, under Advanced (otherwise the saved vans are used).
+    await user.click(screen.getByRole("button", { name: "Advanced" }));
+    await user.upload(screen.getByLabelText("Use a different vans file for this plan only"),
+                      new File(["x"], "vans.csv", { type: "text/csv" }));
     await plan(user);
     const body = server.requests("/api/plan/upload")[0].init.body;
     expect(body.get("orders_file").name).toBe("orders.csv");

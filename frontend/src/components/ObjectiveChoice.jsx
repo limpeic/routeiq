@@ -7,7 +7,8 @@
 import { useState } from "react";
 import { isAdvanced } from "../choice.js";
 
-export default function ObjectiveChoice({ objectives, choice, onChange }) {
+// children: more Advanced settings, shown below the advanced choices.
+export default function ObjectiveChoice({ objectives, choice, onChange, children }) {
   // useState: a value React remembers for this component. Changing it with
   // setAdvancedOpen redraws the component. Advanced starts open when the
   // remembered choice is an advanced one.
@@ -49,6 +50,7 @@ export default function ObjectiveChoice({ objectives, choice, onChange }) {
                    onChange={(e) => onChange({ choice: "custom", balance: Number(e.target.value) })} />
           </label>
         )}
+        {children}
       </div>
     </fieldset>
   );

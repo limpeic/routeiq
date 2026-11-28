@@ -43,8 +43,8 @@ export function getOptions() {
   return call("/api/options");
 }
 
-// Plan from files: the orders file, the vans file (optional when the orders
-// workbook has a vehicles sheet) and the options.
+// Plan from files: the orders file, a vans file for this plan only (optional:
+// without one the server uses the saved vans, see My vans) and the options.
 export function planUpload({ ordersFile, vansFile, options }) {
   const form = new FormData();
   form.append("orders_file", ordersFile);
@@ -60,4 +60,18 @@ export function compareChoices(planId) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ plan_id: planId }),
   });
+}
+
+// ---- My vans ----
+const json = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+export const getVans = () => call("/api/vans");
+export const addVan = (van) => call("/api/vans", json("POST", van));
+export const changeVan = (id, van) => call(`/api/vans/${encodeURIComponent(id)}`, json("PUT", van));
+export const removeVan = (id) => call(`/api/vans/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+export function importVans(file) {
+  const form = new FormData();
+  form.append("vans_file", file);
+  return call("/api/vans/import", { method: "POST", body: form });
 }

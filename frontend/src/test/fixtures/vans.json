@@ -1,0 +1,58 @@
+{
+ "vans": [
+  {
+   "available": true,
+   "capacity": 40,
+   "cost_per_km": 2500,
+   "driver_cost_per_day": null,
+   "driver_cost_per_hour": 40000,
+   "end_lat": -6.1786,
+   "end_lng": 106.8686,
+   "fixed_cost": 0,
+   "max_hours": 8.0,
+   "name": "Van 1 (petrol)",
+   "pay_mode": null,
+   "shift_end": "17:00",
+   "shift_start": "07:00",
+   "start_lat": -6.2443,
+   "start_lng": 106.798,
+   "vehicle_id": "V1"
+  },
+  {
+   "available": true,
+   "capacity": 35,
+   "cost_per_km": 900,
+   "driver_cost_per_day": 320000.0,
+   "driver_cost_per_hour": 40000,
+   "end_lat": -6.292,
+   "end_lng": 106.797,
+   "fixed_cost": 0,
+   "max_hours": null,
+   "name": "Van 2 (EV)",
+   "pay_mode": "daily",
+   "shift_end": "17:00",
+   "shift_start": "07:00",
+   "start_lat": -6.2443,
+   "start_lng": 106.798,
+   "vehicle_id": "V2"
+  },
+  {
+   "available": false,
+   "capacity": 25,
+   "cost_per_km": 2500,
+   "driver_cost_per_day": null,
+   "driver_cost_per_hour": 40000,
+   "end_lat": -6.1786,
+   "end_lng": 106.8686,
+   "fixed_cost": 0,
+   "max_hours": 8.0,
+   "name": "Van 3 (spare)",
+   "pay_mode": null,
+   "shift_end": "17:00",
+   "shift_start": "07:00",
+   "start_lat": -6.2443,
+   "start_lng": 106.798,
+   "vehicle_id": "V3"
+  }
+ ]
+}

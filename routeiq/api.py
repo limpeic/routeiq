@@ -56,7 +56,7 @@ from routeiq import store, travel
 from routeiq.solver import DEFAULT_BALANCE, OBJECTIVES, solve
 from routeiq.traffic import TrafficTable
 from routeiq.travel import TravelMatrixError
-from routeiq.validate import InputProblems
+from routeiq.validate import InputProblems, validate_vehicles
 
 ROOT = Path(__file__).resolve().parent.parent
 TRAFFIC_TABLE = ROOT / "data" / "traffic.csv"
@@ -115,6 +115,18 @@ def _not_json(request: Request, exc: RequestValidationError):
     # the same shape as our other 400s instead of FastAPI's default 422.
     return JSONResponse(status_code=400, content={
         "error": "invalid_request", "problems": ["the request body must be JSON with orders, vehicles and options"]})
+
+
+class NoVans(Exception):
+    """No vans to plan with: none saved, or none available today."""
+
+    def __init__(self, message):
+        self.message = message
+
+
+@app.exception_handler(NoVans)
+def _no_vans(request: Request, exc: NoVans):
+    return JSONResponse(status_code=400, content={"error": "no_vans", "problems": [exc.message]})
 
 
 @app.exception_handler(TravelMatrixError)
@@ -215,13 +227,17 @@ def plan_upload(orders_file: UploadFile | None = File(None), vehicles_file: Uplo
 
     orders_name, orders_bytes = orders_file.filename or "orders file", _read(orders_file)
     orders = read_spreadsheet(orders_name, orders_bytes, "orders")
+    # The vans: a vans file sent with this plan (a one-off, not saved), else a
+    # filled-in vehicles sheet in the orders workbook, else My vans.
+    vehicles = None
     if vehicles_file is not None:
         vehicles = read_spreadsheet(vehicles_file.filename or "vehicles file", _read(vehicles_file), "vehicles")
     elif workbook_has_sheet(orders_name, orders_bytes, "vehicles"):
         vehicles = read_spreadsheet(orders_name, orders_bytes, "vehicles")   # one workbook, two sheets
-    else:
-        raise BadRequest(["vehicles_file is missing (upload the vans as a .csv or .xlsx file, "
-                          "or add a sheet named vehicles to the orders workbook)"])
+        if len(vehicles) == 0:
+            vehicles = None                                               # an empty sheet: use My vans
+    if vehicles is None:
+        vehicles = _saved_vans_table()
     for frame, template in ((orders, ORDER_TEMPLATE), (vehicles, VEHICLE_TEMPLATE)):
         if frame.columns.empty:          # a file with only empty rows
             for column in template:
@@ -323,6 +339,101 @@ def plan_choices(payload=Body(None)):
 
 def _stops(result):
     return [[stop["order_id"] for stop in route["stops"]] for route in result["routes"]]
+
+
+# ---- My vans ----------------------------------------------------------------
+# Vans entered once and reused for every plan (store.py keeps them). A van is
+# the vehicles.csv columns plus "available" (the "available today" switch).
+# Start and end may be given as a Google Maps link (start_maps_link,
+# end_maps_link, or a link in the coordinate field), like an order's place.
+
+NO_VANS_MESSAGE = "No vans yet. Add your vans on My vans, or import a vans file there."
+NONE_AVAILABLE_MESSAGE = "No vans are available today. Switch on at least one van on My vans."
+
+
+def read_vans(rows):
+    """Van rows (from JSON or a file) -> clean van dicts with the vehicles.csv
+    columns, checked like a vans file (InputProblems -> 400 with every problem)."""
+    table = clean_records(rows, "vehicles")
+    for column in VEHICLE_TEMPLATE:
+        if column not in table.columns:
+            table[column] = None
+    validate_vehicles(table)
+    return [{column: van[column] for column in VEHICLE_TEMPLATE} for van in store.table_records(table)]
+
+
+def _van_body(payload):
+    """(the van's fields, available) from a request body."""
+    if not isinstance(payload, dict):
+        raise BadRequest(["the request body must be a JSON object with the van's fields"])
+    available = payload.get("available", True)
+    if not isinstance(available, bool):
+        raise BadRequest(["available must be true or false"])
+    fields = {k: v for k, v in payload.items() if k != "available"}
+    return read_vans([fields])[0], available
+
+
+def _taken(vehicle_id):
+    return BadRequest([f"Van {vehicle_id} already exists; edit it, or use another van ID"])
+
+
+def _no_van(vehicle_id):
+    return JSONResponse(status_code=404, content={"error": "not_found", "problems": [
+        f"no saved van {vehicle_id!r}; GET /api/vans lists them"]})
+
+
+def _saved_vans_table():
+    """The saved vans that are available today, as a vehicles table for solve()."""
+    vans = store.list_vans()
+    if not vans:
+        raise NoVans(NO_VANS_MESSAGE)
+    available = [{k: v for k, v in van.items() if k != "available"} for van in vans if van["available"]]
+    if not available:
+        raise NoVans(NONE_AVAILABLE_MESSAGE)
+    return clean_records(available, "vehicles", VEHICLE_TEMPLATE)
+
+
+@app.get("/api/vans")
+def list_vans():
+    return {"vans": store.list_vans()}
+
+
+@app.post("/api/vans", status_code=201)
+def add_van(payload=Body(None)):
+    van, available = _van_body(payload)
+    if store.get_van(van["vehicle_id"]) is not None:
+        raise _taken(van["vehicle_id"])
+    store.add_van(van, available)
+    return store.get_van(van["vehicle_id"])
+
+
+@app.put("/api/vans/{vehicle_id}")
+def change_van(vehicle_id: str, payload=Body(None)):
+    if store.get_van(vehicle_id) is None:
+        return _no_van(vehicle_id)
+    van, available = _van_body(payload)
+    if van["vehicle_id"] != vehicle_id and store.get_van(van["vehicle_id"]) is not None:
+        raise _taken(van["vehicle_id"])
+    store.update_van(vehicle_id, van, available)
+    return store.get_van(van["vehicle_id"])
+
+
+@app.delete("/api/vans/{vehicle_id}")
+def remove_van(vehicle_id: str):
+    if not store.delete_van(vehicle_id):
+        return _no_van(vehicle_id)
+    return {"deleted": vehicle_id}
+
+
+@app.post("/api/vans/import")
+def import_vans(vans_file: UploadFile | None = File(None)):
+    """A vans file (CSV or Excel), merged by van ID (see store.import_vans)."""
+    if vans_file is None:
+        raise BadRequest(["vans_file is missing (a .csv or .xlsx file with the vans)"])
+    table = read_spreadsheet(vans_file.filename or "vans file", _read(vans_file), "vehicles")
+    vans = read_vans(store.table_records(table))       # every row checked before anything is saved
+    added, updated = store.import_vans(vans)
+    return {"added": added, "updated": updated, "vans": store.list_vans()}
 
 
 @app.get("/api/templates/{name}")

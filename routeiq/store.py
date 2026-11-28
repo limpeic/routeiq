@@ -5,7 +5,8 @@ module), so there is no database server to install or run. The file is
 data/routeiq.db, or wherever ROUTEIQ_DB_PATH points (the checks use a
 throwaway one). It is made on first use and is never committed to git.
 
-One table, `plans`. Each row is one solve() result plus the request it came
+Two tables. `vans`: "My vans", the vans saved once and reused for every
+plan (see the vans functions at the end). `plans`: Each row is one solve() result plus the request it came
 from (orders, vans and options), so a plan can be shown again or planned
 again later. Rows have a kind:
   - "plan": a plan someone asked for (listed by GET /api/plans);
@@ -46,6 +47,12 @@ CREATE TABLE IF NOT EXISTS plans (
     result      TEXT NOT NULL       -- JSON: what solve() returned
 );
 CREATE INDEX IF NOT EXISTS plans_by_key ON plans (inputs_key, objective);
+CREATE TABLE IF NOT EXISTS vans (
+    vehicle_id  TEXT PRIMARY KEY,   -- the van's own ID, e.g. V1
+    position    INTEGER NOT NULL,   -- its place in the list (map colours follow it)
+    available   INTEGER NOT NULL,   -- 1 = available today, 0 = switched off
+    van         TEXT NOT NULL       -- JSON: the vehicles.csv columns
+);
 """
 
 
@@ -156,3 +163,64 @@ def plain(value):
     if hasattr(value, "item"):        # numpy numbers
         return value.item()
     return str(value)
+
+
+# ---- My vans ------------------------------------------------------------------
+
+def _van(row):
+    return {**json.loads(row["van"]), "available": bool(row["available"])}
+
+
+def list_vans():
+    """The saved vans in their order, each with "available" (True / False)."""
+    with closing(_connect()) as db:
+        return [_van(row) for row in db.execute("SELECT * FROM vans ORDER BY position")]
+
+
+def get_van(vehicle_id):
+    with closing(_connect()) as db:
+        row = db.execute("SELECT * FROM vans WHERE vehicle_id = ?", (vehicle_id,)).fetchone()
+    return None if row is None else _van(row)
+
+
+def _add(db, van, available):
+    position = db.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM vans").fetchone()[0]
+    db.execute("INSERT INTO vans (vehicle_id, position, available, van) VALUES (?, ?, ?, ?)",
+               (van["vehicle_id"], position, int(available), json.dumps(van, default=plain)))
+
+
+def add_van(van, available=True):
+    """Add a van at the end of the list (its vehicle_id must be new)."""
+    with closing(_connect()) as db, db:
+        _add(db, van, available)
+
+
+def update_van(vehicle_id, van, available):
+    """Change a saved van (also its ID); it keeps its place in the list."""
+    with closing(_connect()) as db, db:
+        db.execute("UPDATE vans SET vehicle_id = ?, available = ?, van = ? WHERE vehicle_id = ?",
+                   (van["vehicle_id"], int(available), json.dumps(van, default=plain), vehicle_id))
+
+
+def delete_van(vehicle_id):
+    """Remove a van; False when there was no such van."""
+    with closing(_connect()) as db, db:
+        return db.execute("DELETE FROM vans WHERE vehicle_id = ?", (vehicle_id,)).rowcount > 0
+
+
+def import_vans(vans):
+    """Merge vans by ID, all at once: a new ID is added (available today), a
+    known one updated (it keeps its switch and place), others are kept.
+    Returns (added IDs, updated IDs)."""
+    added, updated = [], []
+    with closing(_connect()) as db, db:      # one transaction: all or nothing
+        for van in vans:
+            row = db.execute("SELECT available FROM vans WHERE vehicle_id = ?", (van["vehicle_id"],)).fetchone()
+            if row is None:
+                _add(db, van, True)
+                added.append(van["vehicle_id"])
+            else:
+                db.execute("UPDATE vans SET van = ? WHERE vehicle_id = ?",
+                           (json.dumps(van, default=plain), van["vehicle_id"]))
+                updated.append(van["vehicle_id"])
+    return added, updated

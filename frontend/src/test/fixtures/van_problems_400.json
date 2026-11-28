@@ -1,0 +1,7 @@
+{
+ "error": "invalid_input",
+ "problems": [
+  "Van V9: capacity must be a whole number of boxes above 0, not 0",
+  "Van V9: shift 17:00-07:00 must end after it starts"
+ ]
+}

@@ -36,7 +36,7 @@ cd frontend && npm install && npm run build   # the web page (Node.js from Homeb
 - **Offline:** checks replay saved OSRM answers (`tests/data/travel_matrix.json`, `tests/data/route_lines.json`) and never use the network. After adding a check or data with new places: `ROUTEIQ_TRAVEL_MODE=record .venv/bin/python tests/run_all.py`, then commit the files. After changing what the UI fixtures plan: `ROUTEIQ_TRAVEL_MODE=record .venv/bin/python tests/make_ui_fixtures.py`. Live OSRM: `ROUTEIQ_TRAVEL_MODE=osrm .venv/bin/python tests/check_travel.py`.
 - **Machine speed:** in the checks each OR-Tools search stops after a fixed amount of work (`ROUTEIQ_SEARCH_SOLUTION_RATE=12000`, set by `helpers.py`), so plans are the same on a fast, slow or sleeping machine; the app keeps its time limits.
 - **Frontend:** `frontend/src/*.test.jsx` (Vitest in jsdom) answer the page's requests from `src/test/fixtures/*.json`, real API answers made by `tests/make_ui_fixtures.py`; after an intended API change run it and commit the fixtures (`check_ui_fixtures.py` fails until then). `check_browser.py` drives a real Chromium (desktop and a 390 x 844 phone).
-- **Categories:** normal (one check per feature), boundary and edge (`check_boundaries.py`), invalid inputs (`check_inputs.py`), failure (`check_failures.py`), invariants (every plan), scale (`check_scale.py`), integration (`check_integration.py`, `check_app.py`, `check_browser.py`), demo data (`check_demo.py`), frontend (`check_frontend.py`, `check_ui_fixtures.py`), regression (`run_all.py`).
+- **Categories:** normal (one check per feature), boundary and edge (`check_boundaries.py`), invalid inputs (`check_inputs.py`), failure (`check_failures.py`), invariants (every plan), scale (`check_scale.py`), integration (`check_integration.py`, `check_app.py`, `check_browser.py`), My vans (`check_vans.py`), demo data (`check_demo.py`), frontend (`check_frontend.py`, `check_ui_fixtures.py`), regression (`run_all.py`).
 
 ## Feature reference
 
@@ -44,8 +44,8 @@ How each feature works is in `docs/features.md`. Read the section before changin
 
 - **Orders and vans:** defaults, unloading time and time windows; stop details (contact, phone, items, notes); include column (not planned today); priority column (must, flexible); labels demo (`data/orders_labels.csv`); driver max hours; start and end points; driver pay modes; files (CSV, Excel, Google Maps links, the Excel traps); input validation.
 - **Solver:** safety buffer and reduced-buffer notes; traffic factors, rounds and careful rounds; starting plans (`repair_start_plan()`); objectives (cost, distance, fastest in two passes, balanced); internal steering costs; AT RISK and MAYBE.
-- **Web API:** endpoints and answers; saved plans (SQLite, inputs key, references); Compare (`POST /api/plan/choices`); map data (road lines, places).
-- **Web page:** files and build; map; van panels and lists; messages, problems, warnings and phone screens.
+- **Web API:** endpoints and answers; saved plans (SQLite, inputs key, references); Compare (`POST /api/plan/choices`); map data (road lines, places); My vans (`/api/vans`, where a plan's vans come from).
+- **Web page:** files and build; map; van panels and lists; messages, problems, warnings and phone screens; My vans page.
 
 ## Tech stack
 
@@ -53,7 +53,7 @@ How each feature works is in `docs/features.md`. Read the section before changin
 - **Solver:** Google OR-Tools (vehicle routing with capacities and time windows)
 - **Travel times:** OSRM (free, OpenStreetMap). Use the public demo server (`router.project-osrm.org`) during early development; self-host with Docker later.
 - **Frontend:** React (plain JavaScript, built with Vite) with Leaflet and OpenStreetMap tiles
-- **Database:** SQLite (`data/routeiq.db`, saved plans)
+- **Database:** SQLite (`data/routeiq.db`: saved plans and My vans)
 
 ## Key design decisions
 
@@ -131,6 +131,11 @@ Always report cost, time and distance regardless of objective.
 - G. Objective choice (revised 2026-11-28): the user picks one objective before planning, as three clear buttons: Cheapest (`objective=cost`, the default for first-time users), Balanced (balance 50) and Fastest (`objective=fastest`). Shortest distance and the 0 to 100 slider go under "Advanced". Only the chosen plan is calculated, with that objective's waiting message from `GET /api/options`. The app remembers the last choice (browser storage) and preselects it next time. After a plan appears, a "Compare with other options" button calculates the other two through `POST /api/plan/choices`, reusing the saved plan(s), and shows the three cards side by side with real cost and finish time, saying "Same plan as ..." when two match.
 - H. Lim is new to JavaScript and React: after building, walk through the main files, and leave one small change for Lim to make.
 
+### Step 4 decisions for My vans (Lim, 2026-11-29)
+
+- I. Vans are entered once on a "My vans" page (add, edit, remove), saved in the database and reused for every plan, each with an "available today" switch. Importing a vans file merges by van ID: new IDs added, known IDs updated, other vans kept.
+- J. Plans use the saved vans by default. Under "Advanced" on the plan form, "Use a different vans file for this plan only" (not saved) keeps demo files like `vehicles_labels.csv` and what-if plans working. With no saved vans and no file, a clear message says how to add vans.
+
 ### Step 4 checklist (one at a time; tests first, commit, then wait for Lim's OK)
 
 - [x] 0. Fastest two-pass fix (decision F)
@@ -142,6 +147,7 @@ Always report cost, time and distance regardless of objective.
 - [x] 6. Map: one colour per van, numbered stops, start and end markers, popups with arrival, window, Maps/Waze links
 - [x] 7. Van panels: stops with arrival, waits, AT RISK, capacity bar, cost, km, time; skipped (MAYBE, flexible) and "Not planned today" lists
 - [x] 8. Loading message, readable list of input problems, phone-sized screen check
+- [x] 9. My vans (decisions I and J): saved vans with an "available today" switch, add / edit / remove / import, used by every plan unless a one-off vans file is given
 
 ## Courier feature (later, build step 6)
 
