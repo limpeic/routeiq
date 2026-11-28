@@ -1,0 +1,50 @@
+{
+ "compare_waiting_messages": {
+  "balanced": "Loading the cheapest and fastest options (already planned)",
+  "cost": "Planning the fastest and balanced options, usually 10 to 60 seconds",
+  "fastest": "Planning the cheapest and balanced options, usually 5 to 40 seconds",
+  "other": "Planning the three options, usually 5 to 100 seconds"
+ },
+ "defaults": {
+  "at_risk_pct": 25,
+  "balance": 50,
+  "date": "2026-11-25",
+  "default_unload_min": 10,
+  "maybe_pct": 25,
+  "objective": "cost",
+  "safety_buffer_min": 15,
+  "time_limit_seconds": 5,
+  "traffic": true
+ },
+ "max_time_limit_seconds": 30,
+ "objectives": [
+  {
+   "advanced": false,
+   "default": true,
+   "label": "Cheapest",
+   "name": "cost",
+   "waiting_message": "Planning routes, usually 5 to 40 seconds"
+  },
+  {
+   "advanced": false,
+   "default": false,
+   "label": "Balanced",
+   "name": "balanced",
+   "waiting_message": "Balanced first plans the cheapest and the fastest routes to compare against, usually 20 to 100 seconds"
+  },
+  {
+   "advanced": false,
+   "default": false,
+   "label": "Fastest",
+   "name": "fastest",
+   "waiting_message": "Finding the earliest finish, then the cheapest plan that keeps it, usually 10 to 60 seconds"
+  },
+  {
+   "advanced": true,
+   "default": false,
+   "label": "Shortest distance",
+   "name": "distance",
+   "waiting_message": "Planning routes, usually 5 to 40 seconds"
+  }
+ ]
+}

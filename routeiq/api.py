@@ -12,6 +12,8 @@ Endpoints:
     POST /api/plan/upload        the same from files: orders_file (CSV or Excel),
                                  vehicles_file (optional if the orders workbook
                                  has a "vehicles" sheet), options (JSON text)
+    POST /api/plan/choices       "Compare with other options" for a saved plan:
+                                 the cheapest, balanced and fastest cards
     GET  /api/plans    the newest saved plans, as summaries (?limit=, default 50)
     GET  /api/plans/{id}         one saved plan with the request it came from
     GET  /api/templates/orders.csv, vehicles.csv, routeiq.xlsx   blank templates
@@ -39,11 +41,12 @@ didn't stop planning, e.g. a phone number that lost its leading 0.
 import datetime
 import io
 import json
+import os
 from pathlib import Path
 
 from fastapi import Body, FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from routeiq.files import (ORDER_TEMPLATE, VEHICLE_TEMPLATE, FileProblems, clean_records, read_spreadsheet,
                            workbook_has_sheet)
@@ -126,21 +129,34 @@ def health():
     return {"status": "ok", "version": app.version}
 
 
-# What the website shows for each objective, in this order. Lowest cost is
-# the default. The waiting message is shown while a plan is being made; the
-# times come from tests/measure_times.py (worst case: every traffic round
-# used, plus the MAYBE re-plan; balanced also plans its two references).
+# What the website shows for each objective, in this order: three main
+# buttons (Cheapest is the default for first-time users), then Shortest
+# distance under "Advanced" (decision G). The waiting message is shown while
+# a plan is being made; the times come from tests/measure_times.py (worst
+# case: every traffic round used, plus the MAYBE re-plan; balanced also plans
+# its two references unless they were saved).
 OBJECTIVE_INFO = [
-    {"name": "cost", "label": "Lowest cost", "default": True,
+    {"name": "cost", "label": "Cheapest", "default": True, "advanced": False,
      "waiting_message": "Planning routes, usually 5 to 40 seconds"},
-    {"name": "distance", "label": "Shortest distance", "default": False,
-     "waiting_message": "Planning routes, usually 5 to 40 seconds"},
-    {"name": "fastest", "label": "Fastest", "default": False,
-     "waiting_message": "Finding the earliest finish, then the cheapest plan that keeps it, usually 10 to 60 seconds"},
-    {"name": "balanced", "label": "Balanced", "default": False,
+    {"name": "balanced", "label": "Balanced", "default": False, "advanced": False,
      "waiting_message": "Balanced first plans the cheapest and the fastest routes to compare against, "
                         "usually 20 to 100 seconds"},
+    {"name": "fastest", "label": "Fastest", "default": False, "advanced": False,
+     "waiting_message": "Finding the earliest finish, then the cheapest plan that keeps it, usually 10 to 60 seconds"},
+    {"name": "distance", "label": "Shortest distance", "default": False, "advanced": True,
+     "waiting_message": "Planning routes, usually 5 to 40 seconds"},
 ]
+
+
+# "Compare with other options": what is left to plan depends on the first
+# choice (see plan_choices). Keyed by the first plan's objective; "other" is
+# Shortest distance or a slider value other than 50.
+COMPARE_WAITING_MESSAGES = {
+    "cost": "Planning the fastest and balanced options, usually 10 to 60 seconds",
+    "fastest": "Planning the cheapest and balanced options, usually 5 to 40 seconds",
+    "balanced": "Loading the cheapest and fastest options (already planned)",
+    "other": "Planning the three options, usually 5 to 100 seconds",
+}
 
 
 @app.get("/api/options")
@@ -148,6 +164,7 @@ def options_info():
     defaults = {name: default for name, (default, _read, _msg) in OPTIONS.items()}
     defaults["date"] = datetime.date.today().isoformat()
     return {"objectives": OBJECTIVE_INFO, "defaults": defaults,
+            "compare_waiting_messages": COMPARE_WAITING_MESSAGES,
             "max_time_limit_seconds": MAX_TIME_LIMIT_SECONDS}
 
 
@@ -232,6 +249,79 @@ def saved_plan(plan_id: str):
     return found
 
 
+CARDS = ("cost", "balanced", "fastest")   # the three cards, in the order shown
+CARD_BALANCE = 50
+
+
+@app.post("/api/plan/choices")
+def plan_choices(payload=Body(None)):
+    """"Compare with other options": the three cards for a saved plan's day.
+
+    Body: {"plan_id": <id of the plan on screen>}. Answer:
+        cards    {"cost": plan, "balanced": plan, "fastest": plan}, full plans
+                 with labels, lines and plan_id (balanced at 50)
+        yours    the plan on screen when it isn't one of the cards (Shortest
+                 distance, or another slider value), else None
+        same_as  {"balanced": "cost", ...}: a card that is the same plan as an
+                 earlier one (same stops in the same order for every van)
+        made     the cards that had to be planned now; the rest were saved
+    """
+    plan_id = payload.get("plan_id") if isinstance(payload, dict) else None
+    if isinstance(plan_id, bool) or not isinstance(plan_id, int):
+        raise BadRequest(["plan_id must be the id of a saved plan, a whole number (from plan_id in a plan)"])
+    saved = store.get(plan_id)
+    if saved is None:
+        return JSONResponse(status_code=404, content={"error": "not_found", "problems": [
+            f"no saved plan {plan_id}; GET /api/plans lists them"]})
+
+    # The day exactly as it was planned: the saved (already cleaned) rows and options.
+    rows = saved["request"]
+    orders = clean_records(rows["orders"], "orders", None if rows["orders"] else ORDER_TEMPLATE)
+    vehicles = clean_records(rows["vehicles"], "vehicles", None if rows["vehicles"] else VEHICLE_TEMPLATE)
+    options, problems = read_options(rows["options"])
+    if problems:
+        raise BadRequest(problems)
+    request, traffic, _ = _prepare(orders, vehicles, options)
+    key = saved["inputs_key"]   # the saved plan's own key, so its saved neighbours are found
+    labels = (rows["options"].get("at_risk_pct"), rows["options"].get("maybe_pct"))
+
+    first = saved["plan"]
+    slot = {"cost": "cost", "fastest": "fastest"}.get(first["objective"])
+    if first["objective"] == "balanced" and (first.get("balanced") or {}).get("slider") == CARD_BALANCE:
+        slot = "balanced"
+    cards = {name: first if name == slot else store.find_card(
+        key, name, *labels, balance=CARD_BALANCE if name == "balanced" else None) for name in CARDS}
+
+    made = []
+    for name in ("cost", "fastest", "balanced"):
+        if cards[name] is not None:
+            continue
+        card_options = {**options, "objective": name}
+        references = None
+        if name == "balanced":
+            card_options["balance"] = CARD_BALANCE
+            references = {"cost": cards["cost"], "fastest": cards["fastest"]}
+        cards[name] = _make(orders, vehicles, card_options, _with_objective(
+            request, name, CARD_BALANCE if name == "balanced" else None), traffic, key, "reference", references)
+        if not cards[name]["ok"]:
+            return _no_plan(cards[name])
+        made.append(name)
+
+    yours = None if slot else first
+    shown = [(name, cards[name]) for name in CARDS] + ([("yours", yours)] if yours else [])
+    same_as = {}
+    for i, (name, result) in enumerate(shown):
+        for earlier, other in shown[:i]:
+            if earlier not in same_as and _stops(other) == _stops(result):
+                same_as[name] = earlier
+                break
+    return {"cards": cards, "yours": yours, "same_as": same_as, "made": made}
+
+
+def _stops(result):
+    return [[stop["order_id"] for stop in route["stops"]] for route in result["routes"]]
+
+
 @app.get("/api/templates/{name}")
 def template(name: str):
     """Blank templates: just the header row(s), ready to fill in."""
@@ -259,32 +349,63 @@ def template(name: str):
 def _plan(orders, vehicles, options):
     """Plan with checked options, save the plan and answer with it.
 
-    The plan gets the input warnings and its saved id (plan_id) added.
+    The plan gets the input warnings, route lines and its saved id (plan_id).
     Balanced first looks for saved lowest-cost and fastest plans of the same
     day (same inputs key, see store.py) and reuses them; the ones it has to
-    make are saved as references for the next slider move.
+    make are saved as references for the next slider move and for Compare.
     """
-    request = {"orders": store.table_records(orders), "vehicles": store.table_records(vehicles),
-               "options": {API_NAMES.get(k, k): store._plain(v) if k == "date" else v for k, v in options.items()}}
-    date, use_traffic = options.pop("date"), options.pop("traffic")  # not solve() parameters
-    traffic = TrafficTable.from_csv(TRAFFIC_TABLE, date) if use_traffic else None
-    key = store.inputs_key(orders, vehicles, {**options, "date": date, "traffic": use_traffic}, traffic)
-    references, saved_before = None, set()
+    request, traffic, key = _prepare(orders, vehicles, options)
+    references = None
     if options["objective"] == "balanced":
         references = {name: found for name in ("cost", "fastest")
                       if (found := store.find_reference(key, name)) is not None}
-        saved_before = set(references)
+    result = _make(orders, vehicles, options, request, traffic, key, "plan", references)
+    if not result["ok"]:
+        return _no_plan(result)
+    return result
+
+
+def _prepare(orders, vehicles, options):
+    """(request to save, traffic table or None, inputs key). Takes "date" and
+    "traffic" out of options, which leaves solve()'s own parameters."""
+    request = {"orders": store.table_records(orders), "vehicles": store.table_records(vehicles),
+               "options": {API_NAMES.get(k, k): store._plain(v) if k == "date" else v for k, v in options.items()}}
+    date, use_traffic = options.pop("date"), options.pop("traffic")
+    traffic = TrafficTable.from_csv(TRAFFIC_TABLE, date) if use_traffic else None
+    key = store.inputs_key(orders, vehicles, {**options, "date": date, "traffic": use_traffic}, traffic)
+    return request, traffic, key
+
+
+def _make(orders, vehicles, options, request, traffic, key, kind, references=None):
+    """Solve, add input warnings and route lines, and save as kind ("plan" or
+    "reference"). References balanced had to make are saved too. Returns the
+    plan with its plan_id; a result that isn't ok (no plan exists) as it is."""
+    saved_before = set(references or {})
     result = solve(orders, vehicles, traffic=traffic, references=references, **options)  # InputProblems -> 400
     if not result["ok"]:
-        return JSONResponse(status_code=422, content={"error": "no_plan", "message": result["message"]})
-    result["input_warnings"] = orders.attrs.get("warnings", []) + vehicles.attrs.get("warnings", [])
+        return result
+    warnings = orders.attrs.get("warnings", []) + vehicles.attrs.get("warnings", [])
     for name, made in (references or {}).items():
         if name not in saved_before:
-            options_used = {**request["options"], "objective": name}
-            store.save("reference", made, {**request, "options": options_used}, key)
+            made["input_warnings"] = warnings
+            add_route_lines(made, orders, vehicles)
+            made["plan_id"] = store.save("reference", made, _with_objective(request, name), key)
+    result["input_warnings"] = warnings
     add_route_lines(result, orders, vehicles)
-    result["plan_id"] = store.save("plan", result, request, key)
+    result["plan_id"] = store.save(kind, result, request, key)
     return result
+
+
+def _no_plan(result):
+    return JSONResponse(status_code=422, content={"error": "no_plan", "message": result["message"]})
+
+
+def _with_objective(request, objective, balance=None):
+    """The same request with another objective (and slider)."""
+    options = {**request["options"], "objective": objective}
+    if balance is not None:
+        options["balance"] = balance
+    return {**request, "options": options}
 
 
 def add_route_lines(result, orders, vehicles):
@@ -371,3 +492,36 @@ def read_options(raw):
         options[name] = value
     options["date"] = options["date"] or datetime.date.today()
     return {SOLVE_NAMES.get(k, k): v for k, v in options.items()}, problems
+
+
+# ---- The web page ------------------------------------------------------------
+# `npm run build` in frontend/ makes the React app into plain files:
+# frontend/dist/index.html and frontend/dist/assets/*. They are served here,
+# so one server gives both the page (at /) and the API (at /api/...).
+# ROUTEIQ_FRONTEND_DIST points elsewhere (check_app.py builds into a temporary folder).
+FRONTEND_DIST_ENV = "ROUTEIQ_FRONTEND_DIST"
+ASSET_TYPES = {".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png",
+               ".ico": "image/x-icon", ".woff2": "font/woff2"}
+
+
+def _frontend_dist():
+    return Path(os.environ.get(FRONTEND_DIST_ENV) or ROOT / "frontend" / "dist")
+
+
+@app.get("/", include_in_schema=False)
+def page():
+    index = _frontend_dist() / "index.html"
+    if not index.is_file():
+        return Response("The RouteIQ page isn't built yet. In the frontend folder run: npm install, then "
+                        "npm run build. (The API works: see /docs.)\n", status_code=503, media_type="text/plain")
+    return FileResponse(index, media_type="text/html")
+
+
+@app.get("/assets/{name:path}", include_in_schema=False)
+def asset(name: str):
+    folder = (_frontend_dist() / "assets").resolve()
+    path = (folder / name).resolve()
+    # Only files inside the assets folder: "../" can't reach anything else.
+    if path.parent != folder or not path.is_file():
+        return JSONResponse(status_code=404, content={"error": "not_found", "problems": [f"no file {name!r}"]})
+    return FileResponse(path, media_type=ASSET_TYPES.get(path.suffix, "application/octet-stream"))

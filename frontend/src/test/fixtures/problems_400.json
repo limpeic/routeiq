@@ -1,0 +1,7 @@
+{
+ "error": "invalid_input",
+ "problems": [
+  "Order O01: lat 106.8, lng -6.2 is outside Greater Jakarta (lat and lng look swapped)",
+  "Order O02: quantity must be a whole number of boxes above 0, not -3"
+ ]
+}

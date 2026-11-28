@@ -1,0 +1,133 @@
+// The whole page. App keeps the page's "state" (what React remembers between
+// redraws): the options from the server, the owner's choice, the form, the
+// plan on screen, the Compare cards, and any waiting or error message.
+// Every time a piece of state changes, React calls App() again and updates
+// the page to match what it returns.
+import { useEffect, useState } from "react";
+import { ApiError, compareChoices, getOptions, planUpload } from "./api.js";
+import {
+  FALLBACK_OBJECTIVES, choiceOptions, compareMessageKey, loadChoice, planName, saveChoice, waitingObjective,
+} from "./choice.js";
+import ObjectiveChoice from "./components/ObjectiveChoice.jsx";
+import PlanSummary from "./components/PlanSummary.jsx";
+import CompareCards from "./components/CompareCards.jsx";
+import { ErrorMessage, Waiting } from "./components/Message.jsx";
+
+// Today as YYYY-MM-DD in this computer's time zone (only used when the
+// server's default can't be loaded).
+function today() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+}
+
+export default function App() {
+  const [info, setInfo] = useState(null);              // GET /api/options
+  const [choice, setChoice] = useState(loadChoice);    // the remembered choice, or Cheapest
+  const [ordersFile, setOrdersFile] = useState(null);
+  const [vansFile, setVansFile] = useState(null);
+  const [date, setDate] = useState("");
+  const [traffic, setTraffic] = useState(true);
+  const [waiting, setWaiting] = useState(null);        // waiting message while the server works
+  const [error, setError] = useState(null);            // { message, problems }
+  const [firstPlan, setFirstPlan] = useState(null);    // the plan made with Plan routes
+  const [shown, setShown] = useState(null);            // the plan on screen (may be a Compare card)
+  const [choices, setChoices] = useState(null);        // the Compare answer
+
+  // useEffect runs code after the page is drawn; with [] only once, at the
+  // start: load the objectives and defaults from the server.
+  useEffect(() => {
+    getOptions()
+      .then((loaded) => {
+        setInfo(loaded);
+        setDate((current) => current || loaded.defaults.date);
+      })
+      .catch((err) => {
+        setError(err instanceof ApiError ? err : new ApiError(String(err)));
+        setDate((current) => current || today());
+      });
+  }, []);
+
+  const objectives = info?.objectives ?? FALLBACK_OBJECTIVES;
+
+  // Wait for the server; show the message meanwhile and any error after.
+  async function withWaiting(message, work) {
+    setError(null);
+    setWaiting(message);
+    try {
+      await work();
+    } catch (err) {
+      setError(err instanceof ApiError ? err : new ApiError(String(err)));
+    } finally {
+      setWaiting(null);
+    }
+  }
+
+  async function handlePlan(event) {
+    event.preventDefault(); // a form would otherwise reload the page
+    if (!ordersFile) {
+      setError(new ApiError("Choose an orders file first."));
+      return;
+    }
+    saveChoice(choice); // remembered for next time
+    const message = objectives.find((o) => o.name === waitingObjective(choice))?.waiting_message;
+    await withWaiting(message, async () => {
+      const options = { ...choiceOptions(choice), date, traffic };
+      const plan = await planUpload({ ordersFile, vansFile, options });
+      setFirstPlan(plan);
+      setShown(plan);
+      setChoices(null); // cards from an earlier plan don't belong to this one
+    });
+  }
+
+  async function handleCompare() {
+    const message = info?.compare_waiting_messages?.[compareMessageKey(firstPlan)] ?? "Planning the other options";
+    await withWaiting(message, async () => {
+      setChoices(await compareChoices(firstPlan.plan_id));
+    });
+  }
+
+  const busy = waiting !== null;
+
+  return (
+    <main className="app">
+      <h1>RouteIQ</h1>
+
+      <form onSubmit={handlePlan} className="plan-form">
+        <label>
+          <span>Orders file</span>
+          <input type="file" accept=".csv,.xlsx" onChange={(e) => setOrdersFile(e.target.files[0] ?? null)} />
+        </label>
+        <label>
+          <span>Vans file (optional if the orders workbook has a vehicles sheet)</span>
+          <input type="file" accept=".csv,.xlsx" onChange={(e) => setVansFile(e.target.files[0] ?? null)} />
+        </label>
+        <label>
+          <span>Date</span>
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </label>
+        <label className="inline">
+          <input type="checkbox" checked={traffic} onChange={(e) => setTraffic(e.target.checked)} />
+          <span>Use traffic factors</span>
+        </label>
+
+        <ObjectiveChoice objectives={objectives} choice={choice} onChange={setChoice} />
+
+        <button type="submit" className="primary" disabled={busy}>Plan routes</button>
+      </form>
+
+      {waiting && <Waiting text={waiting} />}
+      {error && <ErrorMessage error={error} />}
+
+      {shown && (
+        <PlanSummary plan={shown} title={`${planName(shown, objectives)} plan`}>
+          <button type="button" onClick={handleCompare} disabled={busy}>Compare with other options</button>
+        </PlanSummary>
+      )}
+
+      {choices && (
+        <CompareCards choices={choices} objectives={objectives} shownId={shown?.plan_id}
+                      yoursName={planName(firstPlan, objectives)} onShow={setShown} />
+      )}
+    </main>
+  );
+}

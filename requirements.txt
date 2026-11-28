@@ -6,3 +6,4 @@ uvicorn==0.54.0
 httpx==0.28.1        # only for the checks: FastAPI's TestClient
 python-multipart==0.0.34
 openpyxl==3.1.5
+playwright==1.65.2   # only for the checks: check_browser.py drives a real Chromium (then: .venv/bin/playwright install chromium)

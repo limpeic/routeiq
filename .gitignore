@@ -6,3 +6,7 @@ __pycache__/
 .env
 # Saved plans (SQLite)
 *.db
+
+# Frontend: installed packages and the built app (npm run build)
+frontend/node_modules/
+frontend/dist/

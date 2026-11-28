@@ -968,14 +968,16 @@ def solve(orders, vehicles, time_limit_seconds=5, default_unload_min=DEFAULT_UNL
     if objective == "balanced":
         reused = sorted(set(references or {}) & {"cost", "fastest"})
         # A dict passed in is filled with the references made here, so the
-        # caller can keep them (the API saves them for the next slider move).
+        # caller can keep them (the API saves them for the next slider move,
+        # and shows them as cards under "Compare with other options", so they
+        # get the same AT RISK and MAYBE labels as this plan).
         refs = references if isinstance(references, dict) else {}
         for ref_objective in ("cost", "fastest"):
             if ref_objective not in refs:
                 refs[ref_objective] = solve(
                     orders_table, vehicles_table, time_limit_seconds, default_unload_min,
-                    safety_buffer_min, traffic, at_risk_worse_pct=0, maybe_lighter_pct=0,
-                    objective=ref_objective, travel_matrix=(time_m, dist_m))
+                    safety_buffer_min, traffic, at_risk_worse_pct=at_risk_worse_pct,
+                    maybe_lighter_pct=maybe_lighter_pct, objective=ref_objective, travel_matrix=(time_m, dist_m))
                 ref_search = refs[ref_objective].get("search", {})
                 search_stops += ["solutions"] * (ref_search.get("solves", 0) - ref_search.get("time_capped", 0))
                 search_stops += ["time cap"] * ref_search.get("time_capped", 0)

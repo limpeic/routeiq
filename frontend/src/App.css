@@ -1,0 +1,74 @@
+/* Plain CSS. Mobile first: one column, wider screens get room to breathe. */
+:root {
+  --ink: #1d2530;
+  --muted: #5b6573;
+  --line: #d6dbe1;
+  --accent: #0b6e4f;
+  --accent-soft: #e3f2ec;
+  --error: #a4262c;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--ink);
+  background: #f6f7f9;
+}
+
+body { margin: 0; }
+.app { max-width: 960px; margin: 0 auto; padding: 16px; }
+h1 { margin: 0 0 16px; font-size: 1.6rem; }
+h2 { font-size: 1.2rem; margin: 0 0 12px; }
+
+.plan-form, .plan, .compare {
+  background: white; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px;
+}
+.plan-form { display: grid; gap: 12px; }
+.plan-form label { display: grid; gap: 4px; font-weight: 600; }
+.plan-form label.inline { display: flex; align-items: center; gap: 8px; }
+.plan-form label span { font-size: 0.95rem; }
+input[type="date"] { font: inherit; padding: 6px; max-width: 220px; }
+
+.objectives { border: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.objectives legend { font-weight: 600; margin-bottom: 8px; }
+.choices { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Radio buttons drawn as big buttons: the real radio is hidden visually but
+   still there for keyboards and screen readers. */
+.choice { position: relative; }
+.choice input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.choice span {
+  display: inline-block; padding: 10px 18px; border: 2px solid var(--line); border-radius: 8px;
+  background: white; font-weight: 600; min-width: 90px; text-align: center;
+}
+.choice input:checked + span { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.choice input:focus-visible + span { outline: 3px solid #8cc7b2; }
+
+.link { background: none; border: none; color: var(--accent); padding: 0; font: inherit; cursor: pointer;
+        justify-self: start; text-decoration: underline; }
+.advanced { display: grid; gap: 8px; }
+.slider { font-weight: 600; display: grid; gap: 4px; max-width: 360px; }
+
+button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line);
+         background: white; cursor: pointer; }
+button:disabled { opacity: 0.55; cursor: wait; }
+button.primary { background: var(--accent); color: white; border-color: var(--accent); font-weight: 600;
+                 justify-self: start; }
+
+.waiting { display: flex; align-items: center; gap: 10px; color: var(--muted); }
+.spinner { width: 16px; height: 16px; border: 3px solid var(--line); border-top-color: var(--accent);
+           border-radius: 50%; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.error { border: 1px solid var(--error); color: var(--error); background: #fdf0f0; border-radius: 8px;
+         padding: 8px 16px; margin-bottom: 16px; }
+
+.totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 16px;
+          margin: 0 0 16px; }
+.totals dt { color: var(--muted); font-size: 0.85rem; }
+.totals dd { margin: 0 0 4px; font-size: 1.2rem; font-weight: 600; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.card { border: 2px solid var(--line); border-radius: 10px; padding: 12px; display: grid; gap: 4px; }
+.card.showing { border-color: var(--accent); background: var(--accent-soft); }
+.card h3 { margin: 0; font-size: 1.05rem; }
+.card p { margin: 0; }
+.card .cost { font-size: 1.2rem; font-weight: 600; }
+.card .same { color: var(--muted); font-style: italic; }
+.card button { margin-top: 8px; }

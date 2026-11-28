@@ -22,7 +22,7 @@ import helpers  # sets the offline travel mode, inherited by each check
 TESTS = Path(__file__).resolve().parent
 # Skipped by --quick: the checks that take minutes (big days, many solves).
 SLOW_CHECKS = {"check_scale", "check_start_plan", "check_search_limit", "check_objectives", "check_integration", "check_priority", "check_fastest",
-               "check_balanced", "check_saved_plans"}
+               "check_balanced", "check_saved_plans", "check_choices", "check_ui_fixtures", "check_browser"}
 
 
 def main():

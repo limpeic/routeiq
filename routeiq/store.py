@@ -107,6 +107,24 @@ def find_reference(key, objective):
     return None if row is None else json.loads(row["result"])
 
 
+def find_card(key, objective, at_risk_pct, maybe_pct, balance=None):
+    """The newest saved plan (asked for or reference) that can be shown as a
+    card: same inputs key and objective, the same AT RISK and MAYBE settings
+    (they change the labels), and for balanced the same slider. Or None."""
+    with closing(_connect()) as db:
+        found = db.execute("SELECT id, request, result FROM plans WHERE inputs_key = ? AND objective = ? "
+                           "ORDER BY id DESC", (key, objective)).fetchall()
+    for row in found:
+        options, result = json.loads(row["request"])["options"], json.loads(row["result"])
+        if (options.get("at_risk_pct"), options.get("maybe_pct")) != (at_risk_pct, maybe_pct):
+            continue
+        if balance is not None and (result.get("balanced") or {}).get("slider") != balance:
+            continue
+        result["plan_id"] = row["id"]
+        return result
+    return None
+
+
 def get(plan_id):
     """One saved plan with its request, or None."""
     with closing(_connect()) as db:
@@ -115,7 +133,7 @@ def get(plan_id):
         return None
     plan = json.loads(row["result"])
     plan["plan_id"] = row["id"]      # as in the answer when it was made
-    return {"id": row["id"], "created_at": row["created_at"], "kind": row["kind"],
+    return {"id": row["id"], "created_at": row["created_at"], "kind": row["kind"], "inputs_key": row["inputs_key"],
             "request": json.loads(row["request"]), "plan": plan}
 
 
