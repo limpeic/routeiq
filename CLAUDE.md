@@ -158,7 +158,7 @@ Always report cost, time and distance regardless of objective.
 
 ### Step 4 decisions for items 5 to 8 (Lim, 2026-11-27)
 
-- G. Objective choice: no 0 to 100 slider by default. Three cards: Cheapest (balance 0), Balanced (balance 50, marked "Recommended") and Fastest (balance 100), each showing its real cost and finish time. When two cards give the same plan, say so (e.g. "Same plan as Cheapest"). The slider stays only as an advanced option. Use the per-objective waiting messages from `GET /api/options`.
+- G. Objective choice (revised 2026-11-28): the user picks one objective before planning, as three clear buttons: Cheapest (`objective=cost`, the default for first-time users), Balanced (balance 50) and Fastest (`objective=fastest`). Shortest distance and the 0 to 100 slider go under "Advanced". Only the chosen plan is calculated, with that objective's waiting message from `GET /api/options`. The app remembers the last choice (browser storage) and preselects it next time. After a plan appears, a "Compare with other options" button calculates the other two through `POST /api/plan/choices`, reusing the saved plan(s), and shows the three cards side by side with real cost and finish time, saying "Same plan as ..." when two match.
 - H. Lim is new to JavaScript and React: after building, walk through the main files, and leave one small change for Lim to make.
 
 ### Step 4 checklist (one at a time; tests first, commit, then wait for Lim's OK)
