@@ -1,5 +1,6 @@
 // The map (decision D: Leaflet with OpenStreetMap tiles), drawn with
 // react-leaflet: each map piece is a React component (<Polyline>, <Marker>...).
+import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { MapContainer, Marker, Polyline, Popup, TileLayer } from "react-leaflet";
@@ -12,9 +13,9 @@ const CREDIT = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStr
 
 // A marker drawn with HTML (a "div icon") instead of Leaflet's blue pin:
 // a coloured circle with the stop's number, or a Start / End label.
-function stopIcon(number, colour) {
+function stopIcon(number, colour, highlighted) {
   return L.divIcon({
-    className: "stop-marker",
+    className: highlighted ? "stop-marker highlighted" : "stop-marker",
     html: `<span style="background:${colour}">${number}</span>`,
     iconSize: [26, 26],
     iconAnchor: [13, 13],
@@ -30,11 +31,35 @@ function placeIcon(kind) {
   });
 }
 
-export default function RouteMap({ plan }) {
+// One stop's marker. When it becomes the highlighted stop (clicked in a van
+// panel), it opens its popup; Leaflet then moves the map so the popup shows.
+function StopMarker({ van, s, highlighted }) {
+  const marker = useRef(null); // useRef: a box holding the Leaflet marker itself
+  useEffect(() => {
+    if (highlighted) marker.current?.openPopup();
+  }, [highlighted]);
+  return (
+    <Marker ref={marker} position={[s.lat, s.lng]} icon={stopIcon(s.number, van.colour, highlighted)}
+            title={`${s.number}. ${s.stop.customer} (${van.name})`} zIndexOffset={highlighted ? 1000 : 0}>
+      <Popup>
+        <StopPopup number={s.number} stop={s.stop} vanName={van.name} />
+      </Popup>
+    </Marker>
+  );
+}
+
+// highlight: { van, number } of the stop to highlight, or null.
+export default function RouteMap({ plan, highlight = null }) {
   const layers = mapLayers(plan);
+  const section = useRef(null);
+
+  // A stop picked lower down the page: bring the map into view first.
+  useEffect(() => {
+    if (highlight) section.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  }, [highlight]);
 
   return (
-    <section aria-labelledby="map-title" className="map">
+    <section ref={section} aria-labelledby="map-title" className="map">
       <h2 id="map-title">Map</h2>
       {layers.vans.length === 0 ? (
         <p>No deliveries to show on the map.</p>
@@ -65,12 +90,8 @@ export default function RouteMap({ plan }) {
             ))}
 
             {layers.vans.flatMap((van) => van.stops.map((s) => (
-              <Marker key={`stop-${van.index}-${s.number}`} position={[s.lat, s.lng]}
-                      icon={stopIcon(s.number, van.colour)} title={`${s.number}. ${s.stop.customer} (${van.name})`}>
-                <Popup>
-                  <StopPopup number={s.number} stop={s.stop} vanName={van.name} />
-                </Popup>
-              </Marker>
+              <StopMarker key={`stop-${van.index}-${s.number}`} van={van} s={s}
+                          highlighted={highlight?.van === van.index && highlight?.number === s.number} />
             )))}
           </MapContainer>
 

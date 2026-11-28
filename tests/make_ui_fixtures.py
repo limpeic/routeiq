@@ -16,6 +16,8 @@ import helpers  # offline travel times, fixed search work, a throwaway database 
 
 import json
 import sys
+
+import pandas as pd
 import warnings
 from pathlib import Path
 
@@ -40,6 +42,33 @@ def shorten(value):
     if isinstance(value, list):
         return [shorten(v) for v in value]
     return value
+
+
+def labels_day(orders):
+    """The sample with weekday traffic, changed so every label shows (for the van panels):
+    a reduced buffer (Plaza Senayan 09:00-09:10), AT RISK (Mall Kelapa Gading
+    until 10:35), a MAYBE skip (a Kelapa Gading order due by 08:15), a flexible
+    order dropped because the vans are full (20 boxes), and one order not
+    planned today (Pondok Indah Mall, include = no). Van 1 is hourly_fixed, so
+    it leaves at 07:00 and waits at its first stop."""
+    day = orders.copy()
+    day["priority"] = "must"
+    day["include"] = "yes"
+    day.loc[day.order_id == "O05", "include"] = "no"
+    day.loc[day.order_id == "O02", ["tw_start", "tw_end"]] = ["09:00", "09:10"]
+    day.loc[day.order_id == "O08", ["tw_start", "tw_end"]] = ["10:00", "10:35"]
+    kelapa = day[day.order_id == "O08"].iloc[0]
+    extra = pd.DataFrame([
+        dict(kelapa, order_id="O12", customer="Kelapa Gading early drop", tw_start=None, tw_end="08:15", quantity=1),
+        dict(kelapa, order_id="O13", customer="Grand Indonesia extra", lat=-6.1951, lng=106.8209, tw_start=None,
+             tw_end=None, quantity=20, priority="flexible"),
+    ])
+    return pd.concat([day, extra], ignore_index=True)
+
+
+def labels_vans(vehicles):
+    """The sample vans with Van 1 hourly_fixed: it leaves at 07:00 and waits."""
+    return vehicles.assign(pay_mode=["hourly_fixed", vehicles.iloc[1]["pay_mode"]])
 
 
 def make():
@@ -70,6 +99,8 @@ def make():
     out["choices_distance_flexible.json"] = choices(out["plan_distance_flexible.json"])
     small_vans = vehicles.assign(capacity=20)                           # too small: some orders skipped
     out["plan_skipped.json"] = plan(orders, small_vans, traffic=False).json()
+    # 5 s, the page's default, as check_browser.py uploads this day as files.
+    out["plan_labels.json"] = plan(labels_day(orders), labels_vans(vehicles), time_limit_seconds=5).json()
     bad = orders.copy()
     bad.loc[0, ["lat", "lng"]] = [106.8, -6.2]                          # lat and lng swapped
     bad.loc[1, "quantity"] = -3

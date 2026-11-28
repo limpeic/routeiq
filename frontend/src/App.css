@@ -94,3 +94,41 @@ button.primary { background: var(--accent); color: white; border-color: var(--ac
 .legend { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .legend li { display: flex; align-items: center; gap: 6px; }
 .swatch { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }
+.stop-marker.highlighted span { transform: scale(1.35); box-shadow: 0 0 0 4px #ffd54f, 0 1px 3px rgba(0, 0, 0, 0.4); }
+
+/* ---- Van panels ---- */
+.vans, .lists { background: white; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+.van-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.van { border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.van h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 1.05rem; }
+.van p { margin: 4px 0; }
+.van-totals { display: flex; flex-wrap: wrap; gap: 4px 16px; font-weight: 600; }
+.muted { color: var(--muted); }
+
+.load { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; font-size: 0.9rem; }
+.bar { flex: 1; height: 10px; background: #eceff3; border-radius: 5px; overflow: hidden; max-width: 220px; }
+.bar > div { height: 100%; background: var(--accent); }
+.bar.full > div { background: #c45a00; }
+
+.stops { padding-left: 0; list-style: none; margin: 8px 0 0; display: grid; gap: 8px; }
+.stop { border-left: 4px solid var(--line); padding: 4px 0 4px 10px; font-size: 0.92rem; display: grid; gap: 2px; }
+.stop.highlighted { border-left-color: #f2b705; background: #fff8e1; }
+.stop-name { background: none; border: none; padding: 0; font: inherit; font-weight: 700; text-align: left;
+             color: var(--ink); cursor: pointer; }
+.stop-name:hover { text-decoration: underline; }
+.stop .note { color: #8a5a00; }
+.stop a { color: var(--accent); }
+
+/* ---- Labels with explanations ---- */
+.label-wrap { position: relative; display: inline-block; }
+.label { font-size: 0.75rem; font-weight: 700; padding: 2px 8px; border-radius: 10px; border: 1px solid; cursor: help; }
+.label.warn { background: #fdecea; color: #a4262c; border-color: #a4262c; }
+.label.hope { background: #e8f1fb; color: #1f5f99; border-color: #1f5f99; }
+.label.info { background: #f1f1f4; color: #4a4f5a; border-color: #8b909a; }
+.explanation {
+  position: absolute; left: 0; top: calc(100% + 6px); z-index: 1000; width: max-content; max-width: 260px;
+  background: var(--ink); color: white; font-size: 0.85rem; font-weight: 400; padding: 8px 10px; border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+}
+
+.lists ul { margin: 0; padding-left: 18px; display: grid; gap: 8px; }

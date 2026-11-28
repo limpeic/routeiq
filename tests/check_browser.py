@@ -21,7 +21,9 @@ from pathlib import Path
 import requests
 from playwright.sync_api import expect, sync_playwright
 
+import make_ui_fixtures
 from helpers import Checklist
+from routeiq.orders import load_orders, load_vehicles
 
 FRONTEND = helpers.ROOT / "frontend"
 checks = Checklist()
@@ -119,8 +121,9 @@ try:
         with checks("2. normal: Compare shows three cards; on the sample both others are the same plan as Cheapest"):
             page.get_by_role("button", name="Compare with other options").click()
             expect(page.get_by_role("status")).to_contain_text("Planning the fastest and balanced options")
-            expect(page.get_by_role("region", name="Compare options")).to_be_visible(timeout=WAIT_MS)
-            cards = page.get_by_role("article")
+            compare = page.get_by_role("region", name="Compare options")
+            expect(compare).to_be_visible(timeout=WAIT_MS)
+            cards = compare.get_by_role("article")       # (the van panels are articles too)
             expect(cards).to_have_count(3)
             for name in ("Balanced", "Fastest"):
                 expect(page.get_by_role("article", name=name)).to_contain_text("Same plan as Cheapest")
@@ -140,6 +143,43 @@ try:
             page.get_by_role("button", name="Plan routes").click()
             expect(page.get_by_role("alert")).to_contain_text("Please fix these problems", timeout=WAIT_MS)
 
+        with checks("7. normal: the van panels show waits, reduced buffers, AT RISK and contact details"):
+            # The day with every label (see make_ui_fixtures.labels_day), uploaded as files.
+            labels_orders, labels_vans = Path(tmp.name) / "labels_orders.csv", Path(tmp.name) / "labels_vans.csv"
+            make_ui_fixtures.labels_day(load_orders(helpers.DATA / "orders.csv")).to_csv(labels_orders, index=False)
+            make_ui_fixtures.labels_vans(load_vehicles(helpers.DATA / "vehicles.csv")).to_csv(labels_vans, index=False)
+            page.get_by_role("radio", name="Cheapest").check()
+            page.get_by_label("Orders file").set_input_files(labels_orders)
+            page.get_by_label("Vans file", exact=False).set_input_files(labels_vans)
+            page.get_by_label("Date").fill("2026-11-25")   # (the reload in 3 set it back to today)
+            page.get_by_role("button", name="Plan routes").click()
+            vans = page.get_by_role("region", name="Vans")
+            expect(vans).to_be_visible(timeout=WAIT_MS)
+            expect(vans).to_contain_text("Arrives 07:19, wait 41 min (window opens 08:00)")
+            expect(vans).to_contain_text("buffer only 10 min (planned 15)")
+            expect(vans).to_contain_text("could be 2 min late if traffic is 25% worse (window ends 10:35)")
+            expect(vans.get_by_role("link", name="0812-0000-0108")).to_have_attribute("href", "tel:081200000108")
+            expect(page.get_by_role("region", name="Skipped orders")).to_contain_text("Kelapa Gading early drop")
+            expect(page.get_by_role("region", name="Not planned today")).to_contain_text("Pondok Indah Mall")
+
+        with checks("8. normal: hovering AT RISK shows its explanation; tapping MAYBE shows its own"):
+            at_risk = vans.get_by_role("button", name="AT RISK")
+            at_risk.hover()
+            expect(page.get_by_role("tooltip")).to_contain_text("would arrive late if traffic were 25% worse")
+            page.mouse.move(0, 0)
+            expect(page.get_by_role("tooltip")).to_have_count(0)
+            page.get_by_role("button", name="MAYBE").click()
+            expect(page.get_by_role("tooltip")).to_contain_text("would fit if traffic were 25% lighter")
+
+        with checks("9. normal: clicking a stop in a panel highlights it on the map and opens its popup"):
+            vans.get_by_role("button", name="2. Mall Kelapa Gading").click()
+            area = page.get_by_role("region", name="Map")
+            marker = area.locator(".stop-marker.highlighted")
+            expect(marker).to_have_count(1)
+            expect(marker).to_have_attribute("title", "2. Mall Kelapa Gading (Van 2 (EV))")
+            expect(area.locator(".leaflet-popup")).to_contain_text("2. Mall Kelapa Gading")
+            expect(marker).to_be_in_viewport()          # the page scrolled the map into view
+
         with checks("6. invariants: the page only talks to our server (and the map tiles)"):
             assert not elsewhere, elsewhere
 
@@ -153,5 +193,5 @@ finally:
     server.terminate()
     server.wait(timeout=10)
 
-checks.finish(lambda: "Browser check OK: plan, map (lines, stops, popup links), compare (3 cards, same plan as Cheapest), remembered choice, "
+checks.finish(lambda: "Browser check OK: plan, map (lines, stops, popup links), van panels (labels, explanations, highlight), compare (3 cards, same plan as Cheapest), remembered choice, "
                       "problem list, no page errors")

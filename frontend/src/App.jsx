@@ -12,6 +12,8 @@ import ObjectiveChoice from "./components/ObjectiveChoice.jsx";
 import PlanSummary from "./components/PlanSummary.jsx";
 import CompareCards from "./components/CompareCards.jsx";
 import RouteMap from "./components/RouteMap.jsx";
+import VanPanels from "./components/VanPanels.jsx";
+import SkippedLists from "./components/SkippedLists.jsx";
 import { ErrorMessage, Waiting } from "./components/Message.jsx";
 
 // Today as YYYY-MM-DD in this computer's time zone (only used when the
@@ -33,6 +35,18 @@ export default function App() {
   const [firstPlan, setFirstPlan] = useState(null);    // the plan made with Plan routes
   const [shown, setShown] = useState(null);            // the plan on screen (may be a Compare card)
   const [choices, setChoices] = useState(null);        // the Compare answer
+  const [highlight, setHighlight] = useState(null);    // { van, number } of the stop picked in a panel
+
+  // Show a plan (a new one, or a Compare card); a highlight belongs to the old one.
+  function show(plan) {
+    setShown(plan);
+    setHighlight(null);
+  }
+
+  // Clicking a stop highlights it; clicking it again clears the highlight.
+  function toggleHighlight(van, number) {
+    setHighlight((current) => (current?.van === van && current?.number === number ? null : { van, number }));
+  }
 
   // useEffect runs code after the page is drawn; with [] only once, at the
   // start: load the objectives and defaults from the server.
@@ -75,7 +89,7 @@ export default function App() {
       const options = { ...choiceOptions(choice), date, traffic };
       const plan = await planUpload({ ordersFile, vansFile, options });
       setFirstPlan(plan);
-      setShown(plan);
+      show(plan);
       setChoices(null); // cards from an earlier plan don't belong to this one
     });
   }
@@ -125,11 +139,13 @@ export default function App() {
         </PlanSummary>
       )}
 
-      {shown && <RouteMap plan={shown} />}
+      {shown && <RouteMap plan={shown} highlight={highlight} />}
+      {shown && <VanPanels plan={shown} highlight={highlight} onHighlight={toggleHighlight} />}
+      {shown && <SkippedLists plan={shown} />}
 
       {choices && (
         <CompareCards choices={choices} objectives={objectives} shownId={shown?.plan_id}
-                      yoursName={planName(firstPlan, objectives)} onShow={setShown} />
+                      yoursName={planName(firstPlan, objectives)} onShow={show} />
       )}
     </main>
   );

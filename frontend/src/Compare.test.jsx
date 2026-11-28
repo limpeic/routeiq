@@ -93,9 +93,9 @@ describe("compare with other options", () => {
     await plan(user, "Shortest distance");
     await screen.findByRole("region", { name: "Shortest distance plan" });
     await user.click(compareButton());
-    await screen.findByRole("region", { name: "Compare options" });
+    const compare = await screen.findByRole("region", { name: "Compare options" });
     expect(within(card("Your plan (Shortest distance)")).getByText("Rp 638.137")).toBeInTheDocument();
-    expect(screen.getAllByRole("article")).toHaveLength(4);
+    expect(within(compare).getAllByRole("article")).toHaveLength(4);     // (the van panels are articles too)
   });
 
   test("8. failure: when Compare fails, the plan stays on screen and Compare can be tried again", async () => {
