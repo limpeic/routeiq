@@ -6,7 +6,9 @@
  },
  "fastest": null,
  "finish_min": 360.85,
- "input_warnings": [],
+ "input_warnings": [
+  "Order O08: phone 81200000108 looks like it lost its leading 0 (Excel drops it from numbers); it may need to be 081200000108"
+ ],
  "internal": {
   "flexible_penalty": 309205501,
   "must_penalty": 618411002,
@@ -266,7 +268,7 @@
      "lng": 106.9087,
      "notes": "Call 10 min before arrival",
      "order_id": "O08",
-     "phone": "0812-0000-0108",
+     "phone": "81200000108",
      "quantity": 9,
      "traffic_factor": 3.0,
      "unload_min": 12,

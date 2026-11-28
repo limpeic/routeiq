@@ -78,7 +78,10 @@ describe("van panels", () => {
     panels();
     const row = stopRow("2. Mall Kelapa Gading");
     expect(within(row).getByText("Dewi Lestari")).toBeInTheDocument();
-    expect(within(row).getByRole("link", { name: "0812-0000-0108" })).toHaveAttribute("href", "tel:081200000108");
+    // This phone lost its leading 0 in the demo file: shown as given (the page warns about it, see Problems).
+    expect(within(row).getByRole("link", { name: "81200000108" })).toHaveAttribute("href", "tel:81200000108");
+    const budi = within(stopRow("3. Grand Indonesia")).getByRole("link", { name: "0812-0000-0101" });
+    expect(budi).toHaveAttribute("href", "tel:081200000101");
     expect(within(row).getByText("Items: Bread loaves x90")).toBeInTheDocument();
     expect(within(row).getByText("Note: Call 10 min before arrival")).toBeInTheDocument();
     const intl = within(stopRow("2. Pacific Place SCBD")).getByRole("link", { name: "+62 812-0000-0103" });

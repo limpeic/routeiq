@@ -1,7 +1,9 @@
 // What a stop's popup on the map says: who, which van, when, and links that
 // open the route there in Google Maps or Waze (decision: free deep links).
 
-export default function StopPopup({ number, stop, vanName }) {
+import AtRisk from "./AtRisk.jsx";
+
+export default function StopPopup({ number, stop, vanName, atRiskPct }) {
   const wait = Math.round(stop.wait_min ?? 0);
   return (
     <div className="stop-popup">
@@ -11,6 +13,7 @@ export default function StopPopup({ number, stop, vanName }) {
         ? <div>Arrives {stop.arrived}, waits {wait} min, unloads from {stop.arrival}</div>
         : <div>Arrives {stop.arrival}</div>}
       <div>Window {stop.window}</div>
+      <AtRisk stop={stop} pct={atRiskPct} />
       <div className="links">
         {/* target="_blank": a new tab, so the plan stays open. rel="noopener
             noreferrer": the new tab can't reach back into this page. */}

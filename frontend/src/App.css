@@ -36,19 +36,21 @@ input[type="date"] { font: inherit; padding: 6px; max-width: 220px; }
 .choice { position: relative; }
 .choice input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
 .choice span {
-  display: inline-block; padding: 10px 18px; border: 2px solid var(--line); border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; box-sizing: border-box;
+  padding: 10px 18px; border: 2px solid var(--line); border-radius: 8px;
   background: white; font-weight: 600; min-width: 90px; text-align: center;
 }
 .choice input:checked + span { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .choice input:focus-visible + span { outline: 3px solid #8cc7b2; }
 
-.link { background: none; border: none; color: var(--accent); padding: 0; font: inherit; cursor: pointer;
-        justify-self: start; text-decoration: underline; }
+.link { background: none; border: none; color: var(--accent); padding: 4px 0; font: inherit; cursor: pointer;
+        justify-self: start; text-decoration: underline; min-height: 32px; }
 .advanced { display: grid; gap: 8px; }
 .slider { font-weight: 600; display: grid; gap: 4px; max-width: 360px; }
 
+/* Big enough to tap: 44 px for real buttons; small text buttons at least 24 px. */
 button { font: inherit; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line);
-         background: white; cursor: pointer; }
+         background: white; cursor: pointer; min-height: 44px; }
 button:disabled { opacity: 0.55; cursor: wait; }
 button.primary { background: var(--accent); color: white; border-color: var(--accent); font-weight: 600;
                  justify-self: start; }
@@ -113,15 +115,16 @@ button.primary { background: var(--accent); color: white; border-color: var(--ac
 .stops { padding-left: 0; list-style: none; margin: 8px 0 0; display: grid; gap: 8px; }
 .stop { border-left: 4px solid var(--line); padding: 4px 0 4px 10px; font-size: 0.92rem; display: grid; gap: 2px; }
 .stop.highlighted { border-left-color: #f2b705; background: #fff8e1; }
-.stop-name { background: none; border: none; padding: 0; font: inherit; font-weight: 700; text-align: left;
-             color: var(--ink); cursor: pointer; }
+.stop-name { background: none; border: none; padding: 2px 0; font: inherit; font-weight: 700; text-align: left;
+             color: var(--ink); cursor: pointer; min-height: 28px; justify-self: start; }
 .stop-name:hover { text-decoration: underline; }
 .stop .note { color: #8a5a00; }
 .stop a { color: var(--accent); }
 
 /* ---- Labels with explanations ---- */
 .label-wrap { position: relative; display: inline-block; }
-.label { font-size: 0.75rem; font-weight: 700; padding: 2px 8px; border-radius: 10px; border: 1px solid; cursor: help; }
+.label { font-size: 0.75rem; font-weight: 700; padding: 2px 8px; border-radius: 12px; border: 1px solid; cursor: help;
+         min-height: 24px; }
 .label.warn { background: #fdecea; color: #a4262c; border-color: #a4262c; }
 .label.hope { background: #e8f1fb; color: #1f5f99; border-color: #1f5f99; }
 .label.info { background: #f1f1f4; color: #4a4f5a; border-color: #8b909a; }
@@ -132,3 +135,22 @@ button.primary { background: var(--accent); color: white; border-color: var(--ac
 }
 
 .lists ul { margin: 0; padding-left: 18px; display: grid; gap: 8px; }
+
+/* ---- Problems and warnings ---- */
+.warnings { background: #fff8e1; border: 1px solid #e0b000; border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; }
+.warnings h2 { margin-bottom: 4px; }
+.warnings p, .error p { margin: 4px 0 8px; }
+.message-group h3 { font-size: 0.95rem; margin: 8px 0 4px; }
+.message-group ul { margin: 0; padding-left: 20px; }
+.message-group ul ul { margin: 2px 0 6px; }
+
+/* ---- Phones and other small screens ---- */
+@media (max-width: 600px) {
+  .app { padding: 10px; }
+  .plan-form, .plan, .compare, .map, .vans, .lists { padding: 12px; }
+  .stop-name { min-height: 44px; width: 100%; }   /* a whole-width row, easy to tap */
+  .map-box { height: 360px; }
+  .explanation { max-width: min(260px, calc(100vw - 48px)); }
+  .choices .choice { flex: 1 1 30%; }
+  .choice span { width: 100%; min-width: 0; padding: 10px 8px; }
+}

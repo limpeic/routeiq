@@ -83,8 +83,11 @@ describe("planning", () => {
     await plan(user);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Please fix these problems:");
-    const items = within(alert).getAllByRole("listitem").map((li) => li.textContent);
-    expect(items).toEqual(problems.problems);
+    // Grouped by order (see Messages.test.jsx): "Order O01" with its problem under it.
+    for (const problem of problems.problems) {
+      const [who, text] = problem.split(/: (.*)/s);
+      expect(within(alert).getByText(who).closest("li")).toHaveTextContent(text);
+    }
   });
 
   test("8. failure: OSRM down (503), no plan (422) and no server each give a plain message", async () => {

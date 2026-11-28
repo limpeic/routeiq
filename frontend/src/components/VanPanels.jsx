@@ -2,7 +2,7 @@
 // full it is, and its stops in order with everything the driver needs.
 import { vanColour } from "../mapData.js";
 import { duration, km, rupiah, telHref } from "../format.js";
-import Label, { atRiskExplanation } from "./Label.jsx";
+import AtRisk from "./AtRisk.jsx";
 
 function StopRow({ number, stop, highlighted, onClick, atRiskPct }) {
   const wait = Math.round(stop.wait_min ?? 0);
@@ -17,14 +17,7 @@ function StopRow({ number, stop, highlighted, onClick, atRiskPct }) {
       </div>
       <div>Window {stop.window}</div>
       {stop.buffer_note && <div className="note">{stop.buffer_note}</div>}
-      {stop.at_risk_late_min != null && (
-        <div className="risk">
-          <Label text="AT RISK" tone="warn" explanation={atRiskExplanation(atRiskPct)} />{" "}
-          <span>
-            could be {stop.at_risk_late_min} min late if traffic is {atRiskPct}% worse (window ends {stop.window_end})
-          </span>
-        </div>
-      )}
+      <AtRisk stop={stop} pct={atRiskPct} />
       {/* Contact details: only the ones filled in. */}
       {stop.contact_name && <div>{stop.contact_name}</div>}
       {stop.phone && <div><a href={telHref(stop.phone)}>{stop.phone}</a></div>}

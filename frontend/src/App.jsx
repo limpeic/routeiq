@@ -14,7 +14,7 @@ import CompareCards from "./components/CompareCards.jsx";
 import RouteMap from "./components/RouteMap.jsx";
 import VanPanels from "./components/VanPanels.jsx";
 import SkippedLists from "./components/SkippedLists.jsx";
-import { ErrorMessage, Waiting } from "./components/Message.jsx";
+import { ErrorMessage, Waiting, Warnings } from "./components/Message.jsx";
 
 // Today as YYYY-MM-DD in this computer's time zone (only used when the
 // server's default can't be loaded).
@@ -139,6 +139,7 @@ export default function App() {
         </PlanSummary>
       )}
 
+      {shown && <Warnings warnings={shown.input_warnings} />}
       {shown && <RouteMap plan={shown} highlight={highlight} />}
       {shown && <VanPanels plan={shown} highlight={highlight} onHighlight={toggleHighlight} />}
       {shown && <SkippedLists plan={shown} />}

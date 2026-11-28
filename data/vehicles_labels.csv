@@ -1,0 +1,3 @@
+vehicle_id,name,capacity,start_lat,start_lng,end_lat,end_lng,shift_start,shift_end,cost_per_km,driver_cost_per_hour,fixed_cost,max_hours,pay_mode,driver_cost_per_day
+V1,Van 1 (petrol),40,-6.2443,106.798,-6.1786,106.8686,07:00,17:00,2500,40000,0,8,hourly_fixed,
+V2,Van 2 (EV),35,-6.2443,106.798,-6.292,106.797,07:00,17:00,900,40000,0,,daily,320000

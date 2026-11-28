@@ -3,11 +3,13 @@
 import { useEffect, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { MapContainer, Marker, Polyline, Popup, TileLayer } from "react-leaflet";
+import { MapContainer, Marker, Polyline, Popup, TileLayer, ZoomControl } from "react-leaflet";
 import { allPoints, mapLayers } from "../mapData.js";
 import StopPopup from "./StopPopup.jsx";
 
 const TILES = "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
+// Popups at most this wide, so they fit inside the map on a phone.
+const POPUP_WIDTH = 260;
 // OpenStreetMap's tiles are free on the condition that they are credited.
 const CREDIT = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
@@ -33,7 +35,7 @@ function placeIcon(kind) {
 
 // One stop's marker. When it becomes the highlighted stop (clicked in a van
 // panel), it opens its popup; Leaflet then moves the map so the popup shows.
-function StopMarker({ van, s, highlighted }) {
+function StopMarker({ van, s, highlighted, atRiskPct }) {
   const marker = useRef(null); // useRef: a box holding the Leaflet marker itself
   useEffect(() => {
     if (highlighted) marker.current?.openPopup();
@@ -41,8 +43,8 @@ function StopMarker({ van, s, highlighted }) {
   return (
     <Marker ref={marker} position={[s.lat, s.lng]} icon={stopIcon(s.number, van.colour, highlighted)}
             title={`${s.number}. ${s.stop.customer} (${van.name})`} zIndexOffset={highlighted ? 1000 : 0}>
-      <Popup>
-        <StopPopup number={s.number} stop={s.stop} vanName={van.name} />
+      <Popup maxWidth={POPUP_WIDTH}>
+        <StopPopup number={s.number} stop={s.stop} vanName={van.name} atRiskPct={atRiskPct} />
       </Popup>
     </Marker>
   );
@@ -69,8 +71,10 @@ export default function RouteMap({ plan, highlight = null }) {
 
           {/* key: a new plan gets a new map, zoomed to fit its own points. */}
           <MapContainer key={plan.plan_id} bounds={allPoints(layers)} boundsOptions={{ padding: [24, 24] }}
-                        className="map-box" scrollWheelZoom={false}>
+                        className="map-box" scrollWheelZoom={false} zoomControl={false}>
             <TileLayer url={TILES} attribution={CREDIT} />
+            {/* Zoom buttons bottom right: top left they covered popups. */}
+            <ZoomControl position="bottomright" />
 
             {layers.vans.map((van) => (
               // className is read once, when the line is made, so it is a prop of its own.
@@ -82,7 +86,7 @@ export default function RouteMap({ plan, highlight = null }) {
             {layers.places.map((place) => (
               <Marker key={`${place.kind}-${place.lat},${place.lng}`} position={[place.lat, place.lng]}
                       icon={placeIcon(place.kind)} title={`${place.kind === "start" ? "Start" : "End"}: ${place.vans.join(", ")}`}>
-                <Popup>
+                <Popup maxWidth={POPUP_WIDTH}>
                   <strong>{place.kind === "start" ? "Start" : "End"}</strong>
                   <div>{place.vans.join(", ")}</div>
                 </Popup>
@@ -91,6 +95,7 @@ export default function RouteMap({ plan, highlight = null }) {
 
             {layers.vans.flatMap((van) => van.stops.map((s) => (
               <StopMarker key={`stop-${van.index}-${s.number}`} van={van} s={s}
+                          atRiskPct={plan.confidence?.at_risk_worse_pct}
                           highlighted={highlight?.van === van.index && highlight?.number === s.number} />
             )))}
           </MapContainer>

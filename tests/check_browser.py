@@ -21,9 +21,7 @@ from pathlib import Path
 import requests
 from playwright.sync_api import expect, sync_playwright
 
-import make_ui_fixtures
 from helpers import Checklist
-from routeiq.orders import load_orders, load_vehicles
 
 FRONTEND = helpers.ROOT / "frontend"
 checks = Checklist()
@@ -144,13 +142,10 @@ try:
             expect(page.get_by_role("alert")).to_contain_text("Please fix these problems", timeout=WAIT_MS)
 
         with checks("7. normal: the van panels show waits, reduced buffers, AT RISK and contact details"):
-            # The day with every label (see make_ui_fixtures.labels_day), uploaded as files.
-            labels_orders, labels_vans = Path(tmp.name) / "labels_orders.csv", Path(tmp.name) / "labels_vans.csv"
-            make_ui_fixtures.labels_day(load_orders(helpers.DATA / "orders.csv")).to_csv(labels_orders, index=False)
-            make_ui_fixtures.labels_vans(load_vehicles(helpers.DATA / "vehicles.csv")).to_csv(labels_vans, index=False)
+            # The demo day with every label (see check_demo.py).
             page.get_by_role("radio", name="Cheapest").check()
-            page.get_by_label("Orders file").set_input_files(labels_orders)
-            page.get_by_label("Vans file", exact=False).set_input_files(labels_vans)
+            page.get_by_label("Orders file").set_input_files(helpers.DATA / "orders_labels.csv")
+            page.get_by_label("Vans file", exact=False).set_input_files(helpers.DATA / "vehicles_labels.csv")
             page.get_by_label("Date").fill("2026-11-25")   # (the reload in 3 set it back to today)
             page.get_by_role("button", name="Plan routes").click()
             vans = page.get_by_role("region", name="Vans")
@@ -158,7 +153,7 @@ try:
             expect(vans).to_contain_text("Arrives 07:19, wait 41 min (window opens 08:00)")
             expect(vans).to_contain_text("buffer only 10 min (planned 15)")
             expect(vans).to_contain_text("could be 2 min late if traffic is 25% worse (window ends 10:35)")
-            expect(vans.get_by_role("link", name="0812-0000-0108")).to_have_attribute("href", "tel:081200000108")
+            expect(vans.get_by_role("link", name="0812-0000-0101")).to_have_attribute("href", "tel:081200000101")
             expect(page.get_by_role("region", name="Skipped orders")).to_contain_text("Kelapa Gading early drop")
             expect(page.get_by_role("region", name="Not planned today")).to_contain_text("Pondok Indah Mall")
 
@@ -188,10 +183,74 @@ try:
             real = [e for e in errors if "status of 400" not in e]
             assert not real, real
 
+        # ---- A phone-sized screen (item 8): about an iPhone 14, touch, no mouse ----
+        phone = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        phone.route("https://tile.openstreetmap.org/**",
+                    lambda route: route.fulfill(status=200, content_type="image/png", body=BLANK_PNG))
+        phone.on("pageerror", lambda exc: errors.append(str(exc)))
+
+        def sideways(pg):
+            """How far the page can scroll sideways (0: everything fits the screen width)."""
+            return pg.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+
+        def too_small(pg, selector, least):
+            """The visible elements matching selector less than `least` px tall."""
+            return pg.evaluate("""([sel, least]) => [...document.querySelectorAll(sel)]
+                .filter((el) => el.offsetParent !== null && el.getBoundingClientRect().height < least)
+                .map((el) => el.textContent.trim().slice(0, 40))""", [selector, least])
+
+        with checks("P1. phone: the start page fits the screen width; main buttons are easy to tap (44 px)"):
+            phone.goto(base)
+            expect(phone.get_by_role("button", name="Plan routes")).to_be_visible()
+            assert sideways(phone) <= 0, sideways(phone)
+            assert not too_small(phone, ".choice span, button.primary", 44), too_small(phone, ".choice span, button.primary", 44)
+
+        with checks("P2. phone: a planned day fits the screen width, panels one under the other"):
+            phone.get_by_label("Orders file").set_input_files(helpers.DATA / "orders_labels.csv")
+            phone.get_by_label("Vans file", exact=False).set_input_files(helpers.DATA / "vehicles_labels.csv")
+            phone.get_by_label("Date").fill("2026-11-25")
+            phone.get_by_role("button", name="Plan routes").click()
+            expect(phone.get_by_role("region", name="Vans")).to_be_visible(timeout=WAIT_MS)
+            assert sideways(phone) <= 0, sideways(phone)
+            van1, van2 = (phone.get_by_role("article", name=n).bounding_box() for n in ("Van 1 (petrol)", "Van 2 (EV)"))
+            assert van2["y"] >= van1["y"] + van1["height"], (van1, van2)
+            box = phone.get_by_role("region", name="Map").locator(".leaflet-container").bounding_box()
+            assert box["width"] >= 300 and box["x"] >= 0 and box["x"] + box["width"] <= 390, box
+
+        with checks("P3. phone: every button is at least 24 px tall; stop names and Compare at least 44 px"):
+            assert not too_small(phone, "button", 24), too_small(phone, "button", 24)
+            assert not too_small(phone, ".stop-name, .plan button", 44), too_small(phone, ".stop-name, .plan button", 44)
+
+        with checks("P4. phone: tapping AT RISK shows its whole explanation on the screen"):
+            phone.get_by_role("region", name="Vans").get_by_role("button", name="AT RISK").tap()
+            tip = phone.get_by_role("tooltip")
+            expect(tip).to_be_visible()
+            b = tip.bounding_box()
+            assert b["x"] >= 0 and b["x"] + b["width"] <= 390, b
+
+        with checks("P5. phone: tapping a stop shows it on the map, with its popup on the screen"):
+            phone.get_by_role("button", name="2. Mall Kelapa Gading").tap()
+            expect(phone.locator(".stop-marker.highlighted")).to_be_in_viewport()
+            popup = phone.locator(".leaflet-popup")
+            expect(popup).to_contain_text("AT RISK")              # the popup shows AT RISK too
+            expect(popup).to_be_in_viewport(ratio=1)              # waits for the page to finish scrolling
+            b = popup.bounding_box()
+            assert b["x"] >= 0 and b["x"] + b["width"] <= 390, b
+            # Nothing (like the map's zoom buttons) covers the popup's corners.
+            covered = phone.evaluate("""() => {
+                const box = document.querySelector('.leaflet-popup-content').getBoundingClientRect();
+                return [[box.left + 4, box.top + 4], [box.right - 4, box.top + 4], [box.left + 4, box.bottom - 4]]
+                    .filter(([x, y]) => !document.elementFromPoint(x, y)?.closest('.leaflet-popup'));
+            }""")
+            assert not covered, f"something covers the popup at {covered}"
+
+        with checks("P6. normal: input warnings show next to the plan"):
+            expect(phone.get_by_role("region", name="Please check")).to_contain_text("lost its leading 0")
+
         browser.close()
 finally:
     server.terminate()
     server.wait(timeout=10)
 
-checks.finish(lambda: "Browser check OK: plan, map (lines, stops, popup links), van panels (labels, explanations, highlight), compare (3 cards, same plan as Cheapest), remembered choice, "
+checks.finish(lambda: "Browser check OK: phone size, plan, map (lines, stops, popup links), van panels (labels, explanations, highlight), compare (3 cards, same plan as Cheapest), remembered choice, "
                       "problem list, no page errors")
