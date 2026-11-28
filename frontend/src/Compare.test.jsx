@@ -112,11 +112,8 @@ describe("compare with other options", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  // Lim's exercise (decision H): show each card's distance under its cost.
-  // 1. Change `test.skip` to `test` below, run `npm test` in frontend/, and see it fail.
-  // 2. Make it pass by changing src/components/CompareCards.jsx (hint: the
-  //    `km` function in src/format.js, and how the cost line is shown).
-  test.skip("10. exercise: each card shows its distance", async () => {
+  // Lim's first change (decision H): each card shows its distance under its cost.
+  test("10. normal: each card shows its distance", async () => {
     await planThenCompare(planFastest, choicesFlexible, "Fastest");
     await screen.findByRole("region", { name: "Compare options" });
     expect(within(card("Cheapest")).getByText("95,4 km")).toBeInTheDocument();

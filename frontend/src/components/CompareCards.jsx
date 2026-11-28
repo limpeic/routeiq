@@ -1,5 +1,5 @@
 // "Compare with other options": one card per option, side by side.
-import { rupiah } from "../format.js";
+import { rupiah, km } from "../format.js";
 
 const CARD_ORDER = ["cost", "balanced", "fastest"];
 
@@ -22,6 +22,7 @@ export default function CompareCards({ choices, objectives, shownId, yoursName, 
             <article key={name} aria-labelledby={`card-${name}`} className={showing ? "card showing" : "card"}>
               <h3 id={`card-${name}`}>{title}</h3>
               <p className="cost">{rupiah(plan.total_cost)}</p>
+              <p>{km(plan.total_km)}</p>
               <p>Back {plan.last_return}</p>
               {same && <p className="same">Same plan as {titleOf(same)}</p>}
               <button type="button" aria-pressed={showing} onClick={() => onShow(plan)}>
