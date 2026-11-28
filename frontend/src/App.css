@@ -12,6 +12,8 @@
 }
 
 body { margin: 0; }
+/* `hidden` always hides, even where a rule below sets display (e.g. .advanced). */
+[hidden] { display: none !important; }
 .app { max-width: 960px; margin: 0 auto; padding: 16px; }
 h1 { margin: 0 0 16px; font-size: 1.6rem; }
 h2 { font-size: 1.2rem; margin: 0 0 12px; }
@@ -72,3 +74,23 @@ button.primary { background: var(--accent); color: white; border-color: var(--ac
 .card .cost { font-size: 1.2rem; font-weight: 600; }
 .card .same { color: var(--muted); font-style: italic; }
 .card button { margin-top: 8px; }
+
+/* ---- Map ---- */
+.map { background: white; border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+.map-box { height: 460px; border-radius: 8px; }
+.map-note { color: var(--muted); font-size: 0.9rem; margin: 0 0 8px; }
+.stop-marker span {
+  display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%;
+  color: white; font-weight: 700; font-size: 0.8rem; border: 2px solid white; box-sizing: border-box;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.place-marker span {
+  display: flex; align-items: center; justify-content: center; width: 44px; height: 22px; border-radius: 4px;
+  background: var(--ink); color: white; font-size: 0.75rem; font-weight: 700; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+}
+.place-marker.end span { background: white; color: var(--ink); border: 2px solid var(--ink); box-sizing: border-box; }
+.stop-popup { display: grid; gap: 2px; }
+.stop-popup .links { display: flex; gap: 12px; margin-top: 4px; }
+.legend { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 8px 20px; }
+.legend li { display: flex; align-items: center; gap: 6px; }
+.swatch { width: 14px; height: 14px; border-radius: 50%; display: inline-block; }

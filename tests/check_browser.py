@@ -27,6 +27,9 @@ FRONTEND = helpers.ROOT / "frontend"
 checks = Checklist()
 tmp = tempfile.TemporaryDirectory()
 DIST = Path(tmp.name) / "dist"
+# A 1x1 transparent PNG, the stand-in for every map tile.
+BLANK_PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                          "1f15c4890000000d49444154789c6360000002000001e221bc330000000049454e44ae426082")
 WAIT_MS = 240_000   # Compare plans fastest and balanced: allow a slow machine
 
 
@@ -59,6 +62,24 @@ try:
         # Any JavaScript error on the page fails the check (scenario 5).
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+        # Map tiles: answered here with a blank image, so the check stays
+        # offline and doesn't load OpenStreetMap's servers. Every other request
+        # must go to our own server.
+        tiles, elsewhere = [], []
+        page.route("https://tile.openstreetmap.org/**",
+                   lambda route: (tiles.append(route.request.url),
+                                  route.fulfill(status=200, content_type="image/png", body=BLANK_PNG)))
+        page.on("request", lambda req: None if req.url.startswith((base, "https://tile.openstreetmap.org/"))
+                else elsewhere.append(req.url))
+
+        with checks("0. edge: Shortest distance and the custom mix stay hidden until Advanced is opened"):
+            # jsdom (the frontend checks) doesn't apply App.css, so only a real browser can show this.
+            page.goto(base)
+            expect(page.get_by_role("radio", name="Shortest distance")).not_to_be_visible()
+            page.get_by_role("button", name="Advanced").click()
+            expect(page.get_by_text("Shortest distance")).to_be_visible()
+            page.get_by_role("button", name="Advanced").click()
+            expect(page.get_by_text("Shortest distance")).not_to_be_visible()
 
         with checks("1. normal: a first visit picks Cheapest; the sample plans with the waiting message shown"):
             page.goto(base)
@@ -72,6 +93,28 @@ try:
             expect(result).to_be_visible(timeout=WAIT_MS)
             expect(result).to_contain_text("Rp 550.453")
             expect(result).to_contain_text("11 of 11")
+
+        with checks("1b. normal: the map shows each van's road line, numbered stops, start and end markers"):
+            area = page.get_by_role("region", name="Map")
+            expect(area).to_be_visible()
+            expect(area.locator("path.van-line")).to_have_count(2)
+            expect(area.locator(".stop-marker")).to_have_count(11)
+            expect(area.locator(".place-marker.start")).to_have_count(1)   # both vans load at the kitchen
+            expect(area.locator(".place-marker.end")).to_have_count(2)
+            expect(area.locator(".leaflet-control-attribution")).to_contain_text("OpenStreetMap")
+            expect(area.locator(".map-note")).to_have_count(0)              # road shapes, not straight lines
+            assert tiles, "no map tiles were asked for"
+
+        with checks("1c. normal: clicking a stop opens its popup with arrival, window and navigation links"):
+            area.locator(".stop-marker[title^='1. Grand Indonesia']").click()
+            popup = area.locator(".leaflet-popup")
+            expect(popup).to_contain_text("1. Grand Indonesia")
+            expect(popup).to_contain_text("Arrives 09:17")
+            expect(popup).to_contain_text("Window 08:00-11:00")
+            expect(popup.get_by_role("link", name="Google Maps")).to_have_attribute(
+                "href", "https://www.google.com/maps/dir/?api=1&destination=-6.1951,106.8209&travelmode=driving")
+            expect(popup.get_by_role("link", name="Waze")).to_have_attribute(
+                "href", "https://waze.com/ul?ll=-6.1951,106.8209&navigate=yes")
 
         with checks("2. normal: Compare shows three cards; on the sample both others are the same plan as Cheapest"):
             page.get_by_role("button", name="Compare with other options").click()
@@ -97,6 +140,9 @@ try:
             page.get_by_role("button", name="Plan routes").click()
             expect(page.get_by_role("alert")).to_contain_text("Please fix these problems", timeout=WAIT_MS)
 
+        with checks("6. invariants: the page only talks to our server (and the map tiles)"):
+            assert not elsewhere, elsewhere
+
         with checks("5. invariants: no JavaScript errors on the page"):
             # The 400 above is logged by the browser as a failed request; that's expected.
             real = [e for e in errors if "status of 400" not in e]
@@ -107,5 +153,5 @@ finally:
     server.terminate()
     server.wait(timeout=10)
 
-checks.finish(lambda: "Browser check OK: plan, compare (3 cards, same plan as Cheapest), remembered choice, "
+checks.finish(lambda: "Browser check OK: plan, map (lines, stops, popup links), compare (3 cards, same plan as Cheapest), remembered choice, "
                       "problem list, no page errors")

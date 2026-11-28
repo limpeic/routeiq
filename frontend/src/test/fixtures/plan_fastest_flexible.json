@@ -28,13 +28,30 @@
    "depart": "07:44",
    "depart_s": 27870,
    "drive_min": 132.83333333333334,
+   "end": {
+    "lat": -6.1786,
+    "lng": 106.8686
+   },
    "end_leg": {
     "drive_min": 20.533333333333335,
     "traffic_factor": 2.0
    },
    "km": 40.855,
-   "line": null,
-   "line_note": "road shape unavailable (no saved road shape for -6.244300,106.798000;-6.225500,106.799000;-6.195100,106.820900;-6.199000,106.832500;-6.224100,106.843200;-6.157400,106.908700;-6.178600,106.868600 in tests/data/route_lines.json. Run once with ROUTEIQ_TRAVEL_MODE=record (needs internet) to save it.); showing straight lines between stops",
+   "line": [
+    [
+     -6.2443,
+     106.79809
+    ],
+    [
+     -6.24402,
+     106.79809
+    ],
+    [
+     -6.2434,
+     106.79808
+    ]
+   ],
+   "line_note": null,
    "load": 34,
    "max_hours": 8.0,
    "name": "Van 1 (petrol)",
@@ -42,6 +59,10 @@
    "return": "10:47",
    "return_s": 38840,
    "shift_min": 182.83333333333334,
+   "start": {
+    "lat": -6.2443,
+    "lng": 106.798
+   },
    "stops": [
     {
      "area": "Selatan",
@@ -56,7 +77,9 @@
      "drive_min": 15.5,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2255,106.799&travelmode=driving",
      "items": "Birthday cake 2 kg",
+     "lat": -6.2255,
      "latest": "15:45",
+     "lng": 106.799,
      "notes": "Keep upright; deliver to the 3rd floor cafe",
      "order_id": "O02",
      "phone": "0812-0000-0102",
@@ -81,7 +104,9 @@
      "drive_min": 19.7,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.1951,106.8209&travelmode=driving",
      "items": "Croissant x40, roti sobek x20",
+     "lat": -6.1951,
      "latest": "15:45",
+     "lng": 106.8209,
      "notes": "Loading dock B, ask security for a pass",
      "order_id": "O01",
      "phone": "0812-0000-0101",
@@ -106,7 +131,9 @@
      "drive_min": 7.95,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.199,106.8325&travelmode=driving",
      "items": "Snack boxes x50",
+     "lat": -6.199,
      "latest": "15:45",
+     "lng": 106.8325,
      "notes": "Office \"Griya Menteng\", ring the bell twice",
      "order_id": "O07",
      "phone": "0812-0000-0107",
@@ -131,7 +158,9 @@
      "drive_min": 17.15,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2241,106.8432&travelmode=driving",
      "items": "Donuts x84",
+     "lat": -6.2241,
      "latest": "15:45",
+     "lng": 106.8432,
      "notes": "Basement parking, entrance P2",
      "order_id": "O04",
      "phone": "0812-0000-0104",
@@ -156,7 +185,9 @@
      "drive_min": 52.0,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.1574,106.9087&travelmode=driving",
      "items": "Bread loaves x90",
+     "lat": -6.1574,
      "latest": "15:45",
+     "lng": 106.9087,
      "notes": "Call 10 min before arrival",
      "order_id": "O08",
      "phone": "0812-0000-0108",
@@ -178,13 +209,30 @@
    "depart": "07:39",
    "depart_s": 27540,
    "drive_min": 130.6,
+   "end": {
+    "lat": -6.292,
+    "lng": 106.797
+   },
    "end_leg": {
     "drive_min": 3.066666666666667,
     "traffic_factor": 2.0
    },
    "km": 40.989000000000004,
-   "line": null,
-   "line_note": "road shape unavailable (no saved road shape for -6.244300,106.798000;-6.260900,106.812600;-6.224500,106.809800;-6.177200,106.790700;-6.244300,106.783500;-6.265600,106.783800;-6.291300,106.799900;-6.292000,106.797000 in tests/data/route_lines.json. Run once with ROUTEIQ_TRAVEL_MODE=record (needs internet) to save it.); showing straight lines between stops",
+   "line": [
+    [
+     -6.2443,
+     106.79809
+    ],
+    [
+     -6.24402,
+     106.79809
+    ],
+    [
+     -6.2434,
+     106.79808
+    ]
+   ],
+   "line_note": null,
    "load": 30,
    "max_hours": null,
    "name": "Van 2 (EV)",
@@ -192,6 +240,10 @@
    "return": "10:46",
    "return_s": 38736,
    "shift_min": 186.6,
+   "start": {
+    "lat": -6.2443,
+    "lng": 106.798
+   },
    "stops": [
     {
      "area": "Selatan",
@@ -206,7 +258,9 @@
      "drive_min": 21.0,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2609,106.8126&travelmode=driving",
      "items": null,
+     "lat": -6.2609,
      "latest": "15:45",
+     "lng": 106.8126,
      "notes": null,
      "order_id": "O06",
      "phone": "0812-0000-0106",
@@ -231,7 +285,9 @@
      "drive_min": 30.0,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2245,106.8098&travelmode=driving",
      "items": "Sandwich platter x6",
+     "lat": -6.2245,
      "latest": "15:45",
+     "lng": 106.8098,
      "notes": null,
      "order_id": "O03",
      "phone": "+62 812-0000-0103",
@@ -256,7 +312,9 @@
      "drive_min": 23.7,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.1772,106.7907&travelmode=driving",
      "items": null,
+     "lat": -6.1772,
      "latest": "15:45",
+     "lng": 106.7907,
      "notes": null,
      "order_id": "O10",
      "phone": null,
@@ -281,7 +339,9 @@
      "drive_min": 40.3,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2443,106.7835&travelmode=driving",
      "items": null,
+     "lat": -6.2443,
      "latest": "15:45",
+     "lng": 106.7835,
      "notes": null,
      "order_id": "O09",
      "phone": null,
@@ -306,7 +366,9 @@
      "drive_min": 4.7,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2656,106.7838&travelmode=driving",
      "items": null,
+     "lat": -6.2656,
      "latest": "15:45",
+     "lng": 106.7838,
      "notes": null,
      "order_id": "O05",
      "phone": null,
@@ -331,7 +393,9 @@
      "drive_min": 7.833333333333333,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2913,106.7999&travelmode=driving",
      "items": null,
+     "lat": -6.2913,
      "latest": "15:45",
+     "lng": 106.7999,
      "notes": "Leave with the concierge if no one answers",
      "order_id": "O11",
      "phone": null,

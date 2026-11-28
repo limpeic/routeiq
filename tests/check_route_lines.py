@@ -1,4 +1,4 @@
-"""Check the road-shaped route lines for the map.
+"""Check the map data: road-shaped route lines, and the places of stops, starts and ends.
 
 Run:  .venv/bin/python tests/check_route_lines.py
 
@@ -248,6 +248,17 @@ with checks("13. integration: the upload endpoint adds lines too"):
                                                           "vehicles_file": ("vehicles.csv", v)},
                                data={"options": json.dumps({"traffic": False, "time_limit_seconds": 1})})
     assert all(r["line"] for r in response.json()["routes"] if r["used"]), response.text[:300]
+
+with checks("14. normal: for the map, each stop has its place and each route its start and end"):
+    for v, route in enumerate(plan["routes"]):
+        points = van_points(plan, v)
+        assert [route["start"]["lat"], route["start"]["lng"]] == list(points[0]), route["start"]
+        assert [route["end"]["lat"], route["end"]["lng"]] == list(points[-1]), route["end"]
+        assert [(s["lat"], s["lng"]) for s in route["stops"]] == points[1:-1], route["name"]
+
+with checks("15. edge: unused vans have their start and end too (the map leaves them out itself)"):
+    unused = [r for r in one_van["routes"] if not r["used"]]
+    assert all(r["start"] and r["end"] for r in unused), unused
 
 checks.finish(lambda: f"Route line check OK: sample vans {[len(r['line']) for r in plan['routes']]} road points, "
                       f"{[round(length_km(r['line']), 1) for r in plan['routes']]} km vs planned "

@@ -11,6 +11,7 @@ import {
 import ObjectiveChoice from "./components/ObjectiveChoice.jsx";
 import PlanSummary from "./components/PlanSummary.jsx";
 import CompareCards from "./components/CompareCards.jsx";
+import RouteMap from "./components/RouteMap.jsx";
 import { ErrorMessage, Waiting } from "./components/Message.jsx";
 
 // Today as YYYY-MM-DD in this computer's time zone (only used when the
@@ -123,6 +124,8 @@ export default function App() {
           <button type="button" onClick={handleCompare} disabled={busy}>Compare with other options</button>
         </PlanSummary>
       )}
+
+      {shown && <RouteMap plan={shown} />}
 
       {choices && (
         <CompareCards choices={choices} objectives={objectives} shownId={shown?.plan_id}

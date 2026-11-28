@@ -24,13 +24,30 @@
    "depart": "08:24",
    "depart_s": 30258,
    "drive_min": 32.55,
+   "end": {
+    "lat": -6.1786,
+    "lng": 106.8686
+   },
    "end_leg": {
     "drive_min": 9.066666666666666,
     "traffic_factor": 1.0
    },
    "km": 28.564,
-   "line": null,
-   "line_note": "road shape unavailable (no saved road shape for -6.244300,106.798000;-6.244300,106.783500;-6.265600,106.783800;-6.225500,106.799000;-6.199000,106.832500;-6.178600,106.868600 in tests/data/route_lines.json. Run once with ROUTEIQ_TRAVEL_MODE=record (needs internet) to save it.); showing straight lines between stops",
+   "line": [
+    [
+     -6.2443,
+     106.79809
+    ],
+    [
+     -6.24402,
+     106.79809
+    ],
+    [
+     -6.2434,
+     106.79808
+    ]
+   ],
+   "line_note": null,
    "load": 20,
    "max_hours": 8.0,
    "name": "Van 1 (petrol)",
@@ -38,6 +55,10 @@
    "return": "09:35",
    "return_s": 34491,
    "shift_min": 70.55,
+   "start": {
+    "lat": -6.2443,
+    "lng": 106.798
+   },
    "stops": [
     {
      "area": "Selatan",
@@ -52,7 +73,9 @@
      "drive_min": 6.366666666666666,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2443,106.7835&travelmode=driving",
      "items": null,
+     "lat": -6.2443,
      "latest": "11:45",
+     "lng": 106.7835,
      "notes": null,
      "order_id": "O09",
      "phone": null,
@@ -77,7 +100,9 @@
      "drive_min": 2.35,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2656,106.7838&travelmode=driving",
      "items": null,
+     "lat": -6.2656,
      "latest": null,
+     "lng": 106.7838,
      "notes": null,
      "order_id": "O05",
      "phone": null,
@@ -102,7 +127,9 @@
      "drive_min": 6.983333333333333,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2255,106.799&travelmode=driving",
      "items": "Birthday cake 2 kg",
+     "lat": -6.2255,
      "latest": "11:45",
+     "lng": 106.799,
      "notes": "Keep upright; deliver to the 3rd floor cafe",
      "order_id": "O02",
      "phone": "0812-0000-0102",
@@ -127,7 +154,9 @@
      "drive_min": 7.783333333333333,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.199,106.8325&travelmode=driving",
      "items": "Snack boxes x50",
+     "lat": -6.199,
      "latest": "09:45",
+     "lng": 106.8325,
      "notes": "Office \"Griya Menteng\", ring the bell twice",
      "order_id": "O07",
      "phone": "0812-0000-0107",
@@ -149,13 +178,30 @@
    "depart": "10:10",
    "depart_s": 36598,
    "drive_min": 38.4,
+   "end": {
+    "lat": -6.292,
+    "lng": 106.797
+   },
    "end_leg": {
     "drive_min": 1.5333333333333334,
     "traffic_factor": 1.0
    },
    "km": 28.537,
-   "line": null,
-   "line_note": "road shape unavailable (no saved road shape for -6.244300,106.798000;-6.224500,106.809800;-6.224100,106.843200;-6.260900,106.812600;-6.291300,106.799900;-6.292000,106.797000 in tests/data/route_lines.json. Run once with ROUTEIQ_TRAVEL_MODE=record (needs internet) to save it.); showing straight lines between stops",
+   "line": [
+    [
+     -6.2443,
+     106.79809
+    ],
+    [
+     -6.24402,
+     106.79809
+    ],
+    [
+     -6.2434,
+     106.79808
+    ]
+   ],
+   "line_note": null,
    "load": 20,
    "max_hours": null,
    "name": "Van 2 (EV)",
@@ -163,6 +209,10 @@
    "return": "12:10",
    "return_s": 43772,
    "shift_min": 119.56666666666666,
+   "start": {
+    "lat": -6.2443,
+    "lng": 106.798
+   },
    "stops": [
     {
      "area": "Selatan",
@@ -177,7 +227,9 @@
      "drive_min": 5.033333333333333,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2245,106.8098&travelmode=driving",
      "items": "Sandwich platter x6",
+     "lat": -6.2245,
      "latest": "10:15",
+     "lng": 106.8098,
      "notes": null,
      "order_id": "O03",
      "phone": "+62 812-0000-0103",
@@ -202,7 +254,9 @@
      "drive_min": 7.783333333333333,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2241,106.8432&travelmode=driving",
      "items": "Donuts x84",
+     "lat": -6.2241,
      "latest": "13:45",
+     "lng": 106.8432,
      "notes": "Basement parking, entrance P2",
      "order_id": "O04",
      "phone": "0812-0000-0104",
@@ -227,7 +281,9 @@
      "drive_min": 15.866666666666667,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2609,106.8126&travelmode=driving",
      "items": null,
+     "lat": -6.2609,
      "latest": "14:45",
+     "lng": 106.8126,
      "notes": null,
      "order_id": "O06",
      "phone": "0812-0000-0106",
@@ -252,7 +308,9 @@
      "drive_min": 8.183333333333334,
      "google_maps": "https://www.google.com/maps/dir/?api=1&destination=-6.2913,106.7999&travelmode=driving",
      "items": null,
+     "lat": -6.2913,
      "latest": "15:45",
+     "lng": 106.7999,
      "notes": "Leave with the concierge if no one answers",
      "order_id": "O11",
      "phone": null,

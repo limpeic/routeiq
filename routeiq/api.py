@@ -388,10 +388,10 @@ def _make(orders, vehicles, options, request, traffic, key, kind, references=Non
     for name, made in (references or {}).items():
         if name not in saved_before:
             made["input_warnings"] = warnings
-            add_route_lines(made, orders, vehicles)
+            add_map_data(made, orders, vehicles)
             made["plan_id"] = store.save("reference", made, _with_objective(request, name), key)
     result["input_warnings"] = warnings
-    add_route_lines(result, orders, vehicles)
+    add_map_data(result, orders, vehicles)
     result["plan_id"] = store.save(kind, result, request, key)
     return result
 
@@ -408,23 +408,31 @@ def _with_objective(request, objective, balance=None):
     return {**request, "options": options}
 
 
-def add_route_lines(result, orders, vehicles):
-    """Give each route its road shape for the map (decision B in CLAUDE.md).
+def add_map_data(result, orders, vehicles):
+    """What the map needs, added to each route (decision B in CLAUDE.md):
 
-    One OSRM route request per used van: its start, its stops in order, its
-    end. route["line"] is a list of [lat, lng]; None for an unused van, or
-    when OSRM can't give the shape. Then route["line_note"] says why, and
-    the map draws straight lines between the stops instead. A missing shape
-    never stops the plan: the travel times were already fetched.
+      route["start"], route["end"]  {"lat", "lng"} of the van's start and end points
+      stop["lat"], stop["lng"]      where each stop is
+      route["line"]                 the road shape: [lat, lng] points from one OSRM
+                                    route request per used van (start, stops in
+                                    order, end); None for an unused van, or when
+                                    OSRM can't give the shape
+      route["line_note"]            why there is no line, so the map draws
+                                    straight lines between the stops instead
+    A missing shape never stops the plan: the travel times were already fetched.
     """
     where = {str(o["order_id"]): (float(o["lat"]), float(o["lng"])) for o in orders.to_dict("records")}
     for route, van in zip(result["routes"], vehicles.to_dict("records")):
+        start = (float(van["start_lat"]), float(van["start_lng"]))
+        end = (float(van["end_lat"]), float(van["end_lng"]))
+        route["start"] = {"lat": start[0], "lng": start[1]}
+        route["end"] = {"lat": end[0], "lng": end[1]}
+        for stop in route["stops"]:
+            stop["lat"], stop["lng"] = where[stop["order_id"]]
         route["line"], route["line_note"] = None, None
         if not route["used"]:
             continue
-        points = ([(float(van["start_lat"]), float(van["start_lng"]))]
-                  + [where[stop["order_id"]] for stop in route["stops"]]
-                  + [(float(van["end_lat"]), float(van["end_lng"]))])
+        points = [start] + [where[stop["order_id"]] for stop in route["stops"]] + [end]
         try:
             route["line"] = travel.get_route_line(points)
         except TravelMatrixError as exc:
