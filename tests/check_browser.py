@@ -192,6 +192,20 @@ with start_server({"ROUTEIQ_FRONTEND_DIST": str(DIST)}) as base:
             expect(panels.get_by_role("article")).to_have_count(2)
             expect(panels.get_by_role("article", name="Van 2 (EV)")).to_have_count(0)
 
+        with checks("V2. regression: on a wide screen every field of the van form stays inside the form"):
+            # The "Driver pay" choice once stuck out past the form's right edge
+            # (a dropdown is as wide as its longest option).
+            page.get_by_role("tab", name="My vans").click()
+            page.get_by_role("region", name="My vans").get_by_role("button", name="Add a van").click()
+            form = page.get_by_role("form", name="Van details")
+            right = form.bounding_box()["x"] + form.bounding_box()["width"]
+            sticking_out = [f.evaluate("e => e.closest('label').innerText.split('\\n')[0]")
+                            for f in form.locator("input, select").all()
+                            if f.bounding_box()["x"] + f.bounding_box()["width"] > right + 0.5]
+            assert not sticking_out, f"past the form's right edge: {sticking_out}"
+            form.get_by_role("button", name="Cancel").click()
+            page.get_by_role("tab", name="Plan").click()
+
         with checks("6. invariants: the page only talks to our server (and the map tiles)"):
             assert not elsewhere, elsewhere
 
