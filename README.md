@@ -112,6 +112,8 @@ I built RouteIQ with [Claude Code](https://claude.com/claude-code), Anthropic's 
   - a git commit at each checkpoint;
   - plain explanations of each new piece.
 - **Review:** I reviewed each step and approved it before the next one started.
+- **Planning partner:** I also used Claude (chat) to think through options, trade-offs and test scenarios before giving Claude Code each step, then decided which way to go.
+- **Testing approach:** I set the test categories (normal, boundary, edge, invalid input, failure, invariants, integration, regression) and asked for checks in each.
 - **Claude Code's part:** it wrote most of the code, the tests and the documentation, under those rules.
 - **My own code:** while learning React, I made one small frontend change myself. The Compare cards now show each plan's distance, with its test (test 10).
 
