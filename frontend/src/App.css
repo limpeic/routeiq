@@ -180,3 +180,5 @@ button.primary { background: var(--accent); color: white; border-color: var(--ac
 .van-form label, .import label { display: grid; gap: 4px; font-weight: 600; font-size: 0.95rem; }
 .van-form input, .van-form select { font: inherit; padding: 8px; min-height: 40px; box-sizing: border-box; }
 .import button, .van-form .buttons button { justify-self: start; }
+.van-form .same-end { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; }
+.van-form .same-end input { width: 24px; height: 24px; min-height: 24px; margin: 0; }

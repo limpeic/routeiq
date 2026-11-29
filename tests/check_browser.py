@@ -172,6 +172,7 @@ with start_server({"ROUTEIQ_FRONTEND_DIST": str(DIST)}) as base:
             my_vans = page.get_by_role("region", name="My vans")
             my_vans.get_by_role("button", name="Add a van").click()
             form = page.get_by_role("form", name="Van details")
+            form.get_by_label("End point same as start").uncheck()      # this van ends elsewhere
             for label, value in [("Van ID", "V3"), ("Name", "Van 3 (scooter)"), ("Capacity (boxes)", "12"),
                                  ("Start latitude", "-6.2443"), ("Start longitude", "106.798"),
                                  ("End latitude", "-6.1786"), ("End longitude", "106.8686"),

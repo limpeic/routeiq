@@ -10,16 +10,22 @@ export const NONE_AVAILABLE = "No vans are available today. Switch on at least o
 
 // The form's fields: [column, label, input type]. All sent as typed; the
 // server reads numbers (also with a decimal comma) and checks everything.
-const FIELDS = [
+// Split in three so the "End point same as start" tick box sits between
+// the start and the end.
+const START_FIELDS = [
   ["vehicle_id", "Van ID", "text"],
   ["name", "Name", "text"],
   ["capacity", "Capacity (boxes)", "text"],
   ["start_lat", "Start latitude", "text"],
   ["start_lng", "Start longitude", "text"],
   ["start_maps_link", "Start: or a Google Maps link", "text"],
+];
+const END_FIELDS = [
   ["end_lat", "End latitude", "text"],
   ["end_lng", "End longitude", "text"],
   ["end_maps_link", "End: or a Google Maps link", "text"],
+];
+const OTHER_FIELDS = [
   ["shift_start", "Shift start", "time"],
   ["shift_end", "Shift end", "time"],
   ["cost_per_km", "Cost per km (Rp)", "text"],
@@ -28,6 +34,7 @@ const FIELDS = [
   ["max_hours", "Max working hours (blank: no limit)", "text"],
   ["driver_cost_per_day", "Day rate (Rp)", "text"],
 ];
+const FIELDS = [...START_FIELDS, ...END_FIELDS, ...OTHER_FIELDS];
 const PAY_MODES = [
   ["", "Per hour, from leaving to return"],
   ["hourly_fixed", "Per hour, from shift start"],
@@ -43,16 +50,38 @@ function asForm(van) {
   return values;
 }
 
+// Does this saved van end where it starts? (A new van: yes, most vans come
+// back to base.)
+function endsAtStart(van) {
+  if (!van) return true;
+  return van.end_lat === van.start_lat && van.end_lng === van.start_lng;
+}
+
 function VanForm({ van, onSave, onCancel }) {
   const [values, setValues] = useState(() => asForm(van ?? NEW_VAN));
+  // Ticked: the end fields are hidden and the end is saved as a copy of the
+  // start. The typed end is kept, so unticking again shows it.
+  const [sameEnd, setSameEnd] = useState(() => endsAtStart(van));
   const [error, setError] = useState(null);
   const [saving, setSaving] = useState(false);
   const set = (column) => (e) => setValues({ ...values, [column]: e.target.value });
+  // One labelled text box.
+  const field = ([column, label, type]) => (
+    <label key={column}>
+      <span>{label}</span>
+      <input type={type} value={values[column]} onChange={set(column)} />
+    </label>
+  );
 
   async function save(event) {
     event.preventDefault();
     // Blanks are sent as null; a new van starts available today.
     const body = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.trim() === "" ? null : v.trim()]));
+    if (sameEnd) {
+      body.end_lat = body.start_lat;
+      body.end_lng = body.start_lng;
+      body.end_maps_link = body.start_maps_link;
+    }
     body.available = van ? van.available : true;
     setSaving(true);
     try {
@@ -69,12 +98,13 @@ function VanForm({ van, onSave, onCancel }) {
       <h3>{van ? `Edit ${van.name}` : "Add a van"}</h3>
       {error && <ErrorMessage error={error} />}
       <div className="fields">
-        {FIELDS.map(([column, label, type]) => (
-          <label key={column}>
-            <span>{label}</span>
-            <input type={type} value={values[column]} onChange={set(column)} />
-          </label>
-        ))}
+        {START_FIELDS.map(field)}
+        <label className="same-end">
+          <input type="checkbox" checked={sameEnd} onChange={(e) => setSameEnd(e.target.checked)} />
+          <span>End point same as start</span>
+        </label>
+        {!sameEnd && END_FIELDS.map(field)}
+        {OTHER_FIELDS.map(field)}
         <label>
           <span>Driver pay</span>
           <select value={values.pay_mode} onChange={set("pay_mode")}>

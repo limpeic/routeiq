@@ -97,14 +97,13 @@ describe("my vans", () => {
     await fill("Capacity (boxes)", "6");
     await fill("Start latitude", "-6.2443");
     await fill("Start longitude", "106.798");
-    await fill("End latitude", "-6.2443");
-    await fill("End longitude", "106.798");
     await fill("Cost per km (Rp)", "800");
     await user.selectOptions(within(form).getByLabelText("Driver pay"), "daily");
     await fill("Day rate (Rp)", "150000");
     await user.click(within(form).getByRole("button", { name: "Save van" }));
     const body = JSON.parse(server.requests("/api/vans", "POST")[0].init.body);
     expect(body).toMatchObject({ vehicle_id: "V4", name: "Van 4 (scooter)", capacity: "6", start_lat: "-6.2443",
+                                 end_lat: "-6.2443", end_lng: "106.798",   // ticked: end = start
                                  cost_per_km: "800", pay_mode: "daily", driver_cost_per_day: "150000",
                                  shift_start: "07:00", shift_end: "17:00", available: true });
     expect(await screen.findByRole("listitem", { name: "Van 4 (scooter)" })).toBeInTheDocument();
@@ -160,6 +159,85 @@ describe("my vans", () => {
     expect(server.requests("/api/vans/import", "POST")[0].init.body.get("vans_file").name).toBe("vehicles.csv");
     expect(screen.getAllByRole("listitem").map((li) => li.getAttribute("aria-label")))
       .toEqual(["Van 1 (petrol)", "Van 2 (EV)"]);                 // the list comes from the answer
+  });
+});
+
+describe("end point same as start", () => {
+  const SAME = "End point same as start";
+
+  async function newVanForm(user) {
+    await user.click(screen.getByRole("button", { name: "Add a van" }));
+    const form = screen.getByRole("form", { name: "Van details" });
+    const fill = async (label, value) => { await user.clear(within(form).getByLabelText(label)); await user.type(within(form).getByLabelText(label), value); };
+    await fill("Van ID", "V4");
+    await fill("Name", "Van 4");
+    await fill("Capacity (boxes)", "6");
+    await fill("Cost per km (Rp)", "800");
+    await fill("Driver cost per hour (Rp)", "30000");
+    return { form, fill };
+  }
+  const sentVan = (server, method, path) => JSON.parse(server.requests(path, method).at(-1).init.body);
+
+  test("14. normal: a new van starts ticked with the end fields hidden; unticking shows them and sends the typed end", async () => {
+    const { server } = vansServer();
+    const user = await openVans(server);
+    const { form, fill } = await newVanForm(user);
+    expect(within(form).getByLabelText(SAME)).toBeChecked();
+    expect(within(form).queryByLabelText("End latitude")).not.toBeInTheDocument();
+    await fill("Start latitude", "-6.2443");
+    await fill("Start longitude", "106.798");
+    await user.click(within(form).getByLabelText(SAME));
+    await fill("End latitude", "-6.1786");
+    await fill("End longitude", "106.8686");
+    await user.click(within(form).getByRole("button", { name: "Save van" }));
+    expect(sentVan(server, "POST", "/api/vans")).toMatchObject({ start_lat: "-6.2443", end_lat: "-6.1786", end_lng: "106.8686" });
+  });
+
+  test("15. normal: a start given as a Google Maps link is also the end", async () => {
+    const { server } = vansServer();
+    const user = await openVans(server);
+    const { form, fill } = await newVanForm(user);
+    const link = "https://www.google.com/maps/place/Blok+M/@-6.2443,106.798,17z";
+    await fill("Start: or a Google Maps link", link);
+    await user.click(within(form).getByRole("button", { name: "Save van" }));
+    expect(sentVan(server, "POST", "/api/vans")).toMatchObject({ start_maps_link: link, end_maps_link: link,
+                                                                 end_lat: null, end_lng: null });
+  });
+
+  test("16. normal: editing a van that ends elsewhere opens unticked with its end shown", async () => {
+    const { server } = vansServer();
+    const user = await openVans(server);
+    await user.click(within(vanItem("Van 1 (petrol)")).getByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("form", { name: "Van details" });
+    expect(within(form).getByLabelText(SAME)).not.toBeChecked();
+    expect(within(form).getByLabelText("End latitude")).toHaveValue("-6.1786");
+  });
+
+  test("17. normal: editing a van that ends at its start opens ticked; a new start moves the end too", async () => {
+    const home = copy(vansFixture.vans).map((v) => ({ ...v, end_lat: v.start_lat, end_lng: v.start_lng }));
+    const { server } = vansServer(home);
+    const user = await openVans(server);
+    await user.click(within(vanItem("Van 1 (petrol)")).getByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("form", { name: "Van details" });
+    expect(within(form).getByLabelText(SAME)).toBeChecked();
+    await user.clear(within(form).getByLabelText("Start latitude"));
+    await user.type(within(form).getByLabelText("Start latitude"), "-6.25");
+    await user.click(within(form).getByRole("button", { name: "Save van" }));
+    expect(sentVan(server, "PUT", "/api/vans/V1")).toMatchObject({ start_lat: "-6.25", end_lat: "-6.25", end_lng: "106.798" });
+  });
+
+  test("18. edge: ticking after typing an end sends the start; unticking again keeps what was typed", async () => {
+    const { server } = vansServer();
+    const user = await openVans(server);
+    await user.click(within(vanItem("Van 1 (petrol)")).getByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("form", { name: "Van details" });
+    await user.click(within(form).getByLabelText(SAME));                 // tick
+    expect(within(form).queryByLabelText("End latitude")).not.toBeInTheDocument();
+    await user.click(within(form).getByLabelText(SAME));                 // untick: the end is still there
+    expect(within(form).getByLabelText("End latitude")).toHaveValue("-6.1786");
+    await user.click(within(form).getByLabelText(SAME));                 // tick again and save
+    await user.click(within(form).getByRole("button", { name: "Save van" }));
+    expect(sentVan(server, "PUT", "/api/vans/V1")).toMatchObject({ end_lat: "-6.2443", end_lng: "106.798" });
   });
 });
 
