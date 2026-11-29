@@ -101,6 +101,20 @@ Each feature was built tests first: write the scenarios, show them failing, then
   - tap targets too small on a phone;
   - a dropdown sticking out of the van form on a wide screen (found while taking these screenshots; now a browser check).
 
+## How I built this
+
+I built RouteIQ with [Claude Code](https://claude.com/claude-code), Anthropic's AI coding tool.
+
+- **My part:** the product and design decisions. These included the four objectives and how they trade cost against finish time, choosing one objective before planning with Compare on request, vans saved once with an "available today" switch, the AT RISK and MAYBE confidence labels, and handling Indonesian data such as phone numbers that lost their leading 0 in Excel.
+- **The working rules, also mine:**
+  - one feature at a time;
+  - tests written first and shown failing;
+  - a git commit at each checkpoint;
+  - plain explanations of each new piece.
+- **Review:** I reviewed each step and approved it before the next one started.
+- **Claude Code's part:** it wrote most of the code, the tests and the documentation, under those rules.
+- **My own code:** while learning React, I made one small frontend change myself. The Compare cards now show each plan's distance, with its test (test 10).
+
 ## Running it
 
 You need Python 3.11 or newer and Node.js.
@@ -150,6 +164,7 @@ How each feature works in detail is in [docs/features.md](docs/features.md).
 ## Next steps
 
 - **Calibrate the traffic factors** against real Jakarta travel times (see above).
+- **Traffic settings page:** view and edit the traffic factors on the page, instead of in `data/traffic.csv`.
 - **Driver view:** a phone page per driver, one stop at a time, with Google Maps and Waze buttons and a Done button that records the time.
 - **Couriers:** let the planner send an order by courier (such as Gojek) when that's cheaper than a van detour, with the estimated fee shown as a cost. Later, compare estimated and actual fees.
 - **Own OSRM server:** self-host OSRM with Docker instead of the public demo server, for reliability and speed.
