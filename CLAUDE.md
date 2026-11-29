@@ -6,7 +6,7 @@ Delivery route optimization app for Jakarta businesses (bakeries, florists, cate
 
 1. **Check what exists first.** At the start of each session, review the project files and git log before writing anything, so you don't rebuild features that already exist.
 2. **One feature at a time.** Build one feature, test it, confirm it works, then move to the next. Never leave several features half finished.
-3. **Git checkpoints.** Commit before starting anything big or risky. Small low-risk edits (labels, text tweaks) can share one commit. Substantive changes (new logic, data or pipeline changes) each get their own commit. Push to GitHub (`origin`, private repo `limpeic/routeiq`) after each finished checklist item, once its checks pass.
+3. **Git checkpoints.** Commit before starting anything big or risky. Small low-risk edits (labels, text tweaks) can share one commit. Substantive changes (new logic, data or pipeline changes) each get their own commit. Push to GitHub (`origin`, public repo `limpeic/routeiq`) after each finished checklist item, once its checks pass.
 4. **Explain as you go.** The owner (Lim) is learning Python and JavaScript. Briefly explain what each new piece does and why.
 5. **No em-dashes** in any text written for the user (UI copy, docs, comments meant for reading).
 6. **Secrets live in `.env`.** API keys and other secrets always go in a `.env` file, never in code. `.env` must stay listed in `.gitignore` so it is never committed.
